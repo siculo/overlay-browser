@@ -117,6 +117,29 @@ test('"Use" and "Back to" keep the Home shown; a list opened by the application 
   await expect(tabs(page).first()).toHaveClass(/active/);
 });
 
+test('long list names: "Back to" stays inside its notice, the full names are in tooltips', async () => {
+  const general = site(server.url('/General'), 'General');
+  const long = 'siculo/overlay-browser: A simple web browser that you can quickly bring up and use as an overlay while playing your favorite game — Mozilla Firefox';
+  const game = site(server.url('/Game'), 'Game');
+  o = await launch({
+    show: false,
+    prefs: {
+      lists: [list(null, [general]), list({ title: long }, [game], { name: long })],
+    },
+  });
+  const { page } = o;
+  await o.show({ title: long, name: long });
+  await page.locator('#home-btn').click();
+  const head = current(page).locator('.list-head .name');
+  await expect(head).toHaveAttribute('title', long);
+  await page.locator('#lists section.list:not(.current)', { hasText: 'General' }).locator('.list-head button', { hasText: 'Use' }).click();
+  const restore = page.locator('#pinned-restore');
+  await expect(restore).toHaveAttribute('title', new RegExp(long.slice(0, 20)));
+  const [notice, button] = await Promise.all([page.locator('#pinned').boundingBox(), restore.boundingBox()]);
+  expect(button.x + button.width).toBeLessThanOrEqual(notice.x + notice.width);
+  expect(button.width).toBeLessThanOrEqual(notice.width / 2 + 1);
+});
+
 test('closing the active tab opens the next one, else the previous one, else Browse', async () => {
   const [a, b, c] = ['A', 'B', 'C'].map((n) => site(server.url('/' + n), n));
   o = await launch({ prefs: { lists: [list(null, [a, b, c], { activeTab: b.id })] } });

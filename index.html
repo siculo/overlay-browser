@@ -287,6 +287,9 @@
   .notice .name { color: #eee; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .notice .detail { color: #888; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
   .notice button { font-size: 13px; padding: 2px 8px; }
+  #pinned-label { flex-shrink: 0; white-space: nowrap; }
+  /* The application's list may be named after a long window title. */
+  #pinned-restore { min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .notice.offer { border-left-color: #6c6; }
   .notice.offer .detail { color: #ddd; white-space: normal; }
   .setting { display: flex; align-items: center; gap: 8px; }
@@ -1423,7 +1426,9 @@
       row.append(input, ok, cancel);
     } else {
       const info = el('div', 'info');
-      info.append(el('div', 'title', siteName(site)), el('div', 'url', site.url));
+      const title = el('div', 'title', siteName(site));
+      title.title = siteName(site);
+      info.append(title, el('div', 'url', site.url));
       // Only the current list's sites are tabs that can be opened.
       if (isCurrent) info.onclick = () => activate(site.id);
       else info.classList.add('static');
@@ -1455,7 +1460,9 @@
       else if (!expanded.delete(l.id)) expanded.add(l.id);
       renderHome();
     };
-    head.append(el('span', 'name', listName(l)));
+    const name = el('span', 'name', listName(l));
+    name.title = listName(l);
+    head.append(name);
     if (isCurrent) head.append(el('span', 'badge', t('lists.current')));
     if (!l.id) head.append(el('span', 'badge new', t('lists.new')));
     const app = l.match ? (l.match.exe ?? `"${l.match.title}"`) : t('lists.noApp');
@@ -1502,8 +1509,8 @@
     $('pinned').hidden = !pinned;
     if (!pinned) return;
     $('pinned-label').textContent = t('lists.pinned');
-    $('pinned-name').textContent = listName(pinned);
-    $('pinned-restore').textContent = t('lists.restore', { name: listName(contextList()) });
+    $('pinned-name').textContent = $('pinned-name').title = listName(pinned);
+    $('pinned-restore').textContent = $('pinned-restore').title = t('lists.restore', { name: listName(contextList()) });
   }
 
   function renderPreset() {
