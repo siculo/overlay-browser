@@ -65,6 +65,12 @@ app.userAgentFallback = app.userAgentFallback.split(' ')
 const prefsFile = () => path.join(app.getPath('userData'), 'prefs.json');
 let prefs;
 
+// Format of prefs.json, saved in it as `version`. To be raised when the
+// file changes in a way older versions of the app cannot read, the old
+// format then being converted here when loading. Files without it were
+// written before it existed (up to 1.0.0-beta.10): format 1.
+const PREFS_VERSION = 1;
+
 function loadPrefs() {
   let loaded = {};
   try {
@@ -72,7 +78,10 @@ function loadPrefs() {
   } catch {
     // Missing or corrupted file: start over from the defaults.
   }
+  const version = Number.isInteger(loaded.version) ? loaded.version : 1;
+  if (version > PREFS_VERSION) keepNewerPrefs(version);
   return {
+    version: PREFS_VERSION,
     lists: loadLists(loaded),
     pinnedList: typeof loaded.pinnedList === 'string' ? loaded.pinnedList : null,
     // Executables whose predefined list was already loaded automatically
@@ -87,6 +96,20 @@ function loadPrefs() {
     // positions in the list, which changes with the browsers installed).
     bookmarkSource: typeof loaded.bookmarkSource === 'string' ? loaded.bookmarkSource : null,
   };
+}
+
+// A file written by a newer version of the app (e.g. after going back to an
+// older one): read as far as possible, but saving would lose what this
+// version does not know, so a copy of it is kept first (prefs.v<N>.json,
+// not overwritten if already there).
+function keepNewerPrefs(version) {
+  const copy = path.join(path.dirname(prefsFile()), `prefs.v${version}.json`);
+  try {
+    if (!fs.existsSync(copy)) fs.copyFileSync(prefsFile(), copy);
+    logError(`prefs: format ${version} newer than ${PREFS_VERSION}, copy kept in ${path.basename(copy)}`);
+  } catch (err) {
+    logError(`prefs: ERROR keeping the format ${version} file: ${err?.message || err}`);
+  }
 }
 
 // Site lists: one per application (see index.html), plus the general list

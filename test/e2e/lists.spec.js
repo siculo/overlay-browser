@@ -27,6 +27,19 @@ test('a corrupted preferences file: the app starts on the defaults and saves a v
   await current(page).locator('form.add button[type=submit]').click();
   await expect(tabs(page)).toHaveText(['First']);
   await expect.poll(() => o.savedPrefs().lists.flatMap((l) => l.sites.map((s) => s.title))).toEqual(['First']);
+  expect(o.savedPrefs().version).toBe(1);
+});
+
+test('a preferences file of a newer format: read, a copy of it kept before it is saved again', async () => {
+  const text = JSON.stringify({ version: 99, lists: [list(null, [site(server.url('/Kept'), 'Kept')])], future: { x: 1 } });
+  o = await launch({ prefsText: text });
+  const { page } = o;
+  await expect(tabs(page)).toHaveText(['Kept']);
+  expect(fs.readFileSync(path.join(o.dir, 'prefs.v99.json'), 'utf8')).toBe(text);
+  await current(page).locator('form.add input').fill(server.url('/Added'));
+  await current(page).locator('form.add button[type=submit]').click();
+  await expect.poll(() => o.savedPrefs().version).toBe(1);
+  expect(fs.readFileSync(path.join(o.dir, 'prefs.v99.json'), 'utf8')).toBe(text);
 });
 
 test('a list named after a window title takes the application name, a predefined one keeps its name', async () => {
