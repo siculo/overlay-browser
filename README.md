@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.png" alt="Overlay Browser logo" width="160"></p>
+
 # Overlay Browser
 
 A browser made for gaming: it stays on top of the game, opens and closes with a key combination (**Win+F10** by default, **Super+F10** on Linux, **Cmd+Shift+Space** on macOS) and remembers each game's sites.
