@@ -15,7 +15,8 @@ trace (`npx playwright show-trace trace.zip`) of the failure.
 
 `node:test`, no dependencies: the modules that do not need Electron
 (`urls.js`, `settings.js`, `versions.js`, `accelerator.js`, `context-menu.js`,
-`bookmarks.js`, `platform/hosted.js`) and the data shipped with the app
+`bookmarks.js`, `platform/hosted.js`,
+`platform/desktop-entries.js`) and the data shipped with the app
 (locales: same keys and placeholders as `en.json`, keys used by the code
 present; predefined lists valid as described in `lists/README.md`).
 

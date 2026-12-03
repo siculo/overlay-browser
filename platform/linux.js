@@ -15,7 +15,8 @@
 // - The same window tells which application the overlay was opened over:
 //   WM_CLASS (steam_app_<AppID> for Steam games run with Proton), title,
 //   and through _NET_WM_PID the process: executable, command line (for
-//   Wine/Proton the game's .exe) and environment (SteamAppId).
+//   Wine/Proton the game's .exe) and environment (SteamAppId). The
+//   application's name comes from its desktop entry (desktop-entries.js).
 //
 // Requests are sent to the root window: they never fail, even if the
 // window they refer to no longer exists (the window manager ignores them).
@@ -27,6 +28,9 @@
 const fs = require('fs');
 const generic = require('./generic');
 const { isRuntime, hostedApp } = require('./hosted');
+const { createDesktopEntries } = require('./desktop-entries');
+
+const desktopEntries = createDesktopEntries();
 
 const CLIENT_MESSAGE = 33;
 const SUBSTRUCTURE_NOTIFY_MASK = 1 << 19;
@@ -168,13 +172,21 @@ function foregroundApp() {
   const exe = proc.path ? baseName(proc.path) : null;
   const hosted = hostedApp(exe, proc.args, props.title);
   const fromClass = props.wmClass.map((c) => c.match(/^steam_app_(\d+)$/)?.[1]).find(Boolean);
+  const steamAppId = fromClass ?? proc.steamAppId;
+  let name = hosted?.name ?? null;
+  if (!name) {
+    try {
+      // A runtime's executable is no clue to the application.
+      name = desktopEntries.appName({ wmClass: props.wmClass, exe: isRuntime(exe) ? null : exe, steamAppId });
+    } catch { /* unreadable entries: no name, the window title is used */ }
+  }
   return {
     pid: props.pid,
     exe: hosted?.exe ?? exe,
     path: proc.path,
-    ...(hosted ? { name: hosted.name } : {}),
+    name,
     title: props.title,
-    steamAppId: fromClass ?? proc.steamAppId,
+    steamAppId,
   };
 }
 
