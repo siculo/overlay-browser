@@ -1,0 +1,84 @@
+# Store listing: Español (es-ES)
+
+## Product name
+
+Overlay Browser
+
+## Description
+
+Un navegador hecho para jugar: se queda encima del juego, se abre y se cierra con una combinación de teclas y recuerda los sitios de cada juego.
+
+Ten a mano wikis, mapas, calculadoras y bases de datos mientras juegas, sin salir del juego. Pulsa Win+F10 y el overlay aparece sobre el juego; vuelve a pulsarlo y desaparece, devolviendo el teclado al juego. Las páginas se quedan exactamente donde las dejaste.
+
+UNA LISTA DE SITIOS PARA CADA JUEGO
+Overlay Browser reconoce el juego sobre el que lo abres y muestra los sitios de ese juego: su wiki, su mapa, su calculadora de builds. Sobre otro juego encontrarás las pestañas de ese juego. Las listas se crean al añadir el primer sitio y llevan el nombre del juego. El overlay siempre se vuelve a abrir en la última pestaña que usaste.
+
+HECHO PARA NO ESTORBAR
+- Siempre encima del juego, se muestra y se oculta con la combinación de teclas que elijas.
+- Opacidad de la ventana ajustable, para ver el juego detrás del overlay.
+- Sin botón en la barra de tareas: la aplicación espera en el área de notificación.
+- Las páginas que no estás mirando se cierran al cabo de un tiempo para ahorrar memoria, y se vuelven a cargar donde las dejaste.
+
+UN NAVEGADOR DE VERDAD
+- Pestañas que conservan su página, su historial y tu sesión.
+- Una pestaña Navegar para abrir cualquier página o buscar con el motor que prefieras.
+- Fija cualquier página como nueva pestaña de la lista del juego.
+- Las ventanas de inicio de sesión como "Iniciar sesión con Google" funcionan.
+- Importa sitios desde los marcadores de Chrome, Edge, Firefox, Brave, Opera, Vivaldi y otros navegadores, o desde un archivo de marcadores; exporta tus listas como archivo de marcadores.
+
+PRIVADO Y GRATUITO
+Sin cuenta, sin anuncios, sin seguimiento: tus listas y ajustes se quedan en tu ordenador. Overlay Browser es gratuito y de código abierto (Apache License 2.0).
+
+Disponible en español, inglés, francés, alemán, italiano, portugués y ruso.
+
+Consejo: los juegos en pantalla completa exclusiva pueden tapar cualquier ventana. Si el overlay no aparece sobre un juego, pon el juego en modo ventana sin bordes.
+
+## What's new in this version
+
+Primera versión en Microsoft Store.
+
+## Product features
+
+1. Se queda encima del juego, se muestra y se oculta con una combinación de teclas (Win+F10 por defecto)
+2. Una lista de sitios para cada juego, elegida automáticamente según el juego sobre el que lo abres
+3. Las pestañas conservan su página y posición al cambiar de pestaña u ocultar el overlay
+4. Opacidad de la ventana ajustable para ver el juego detrás del overlay
+5. Pestaña Navegar para abrir cualquier página o buscar con tu buscador favorito
+6. Fija cualquier página como nueva pestaña de la lista del juego
+7. Importa sitios desde los marcadores de los navegadores o desde un archivo; exporta las listas como marcadores
+8. Las páginas sin usar se cierran al cabo de un tiempo para ahorrar memoria, y se vuelven a cargar donde las dejaste
+9. Las ventanas de inicio de sesión como "Iniciar sesión con Google" funcionan
+10. Color de acento y pestañas compactas
+11. Disponible en 7 idiomas
+12. Sin cuenta, sin anuncios, sin seguimiento; gratuito y de código abierto
+
+## Screenshots
+
+Leyendas, en el orden de los archivos de `screenshots/es-ES/`:
+
+1. `1-site.png`: La wiki del juego, a una tecla de distancia del juego
+2. `2-map.png`: Cada juego tiene sus pestañas: wiki, mapa, calculadoras
+3. `3-home.png`: Una lista de sitios para cada juego, elegida automáticamente
+4. `4-settings.png`: Tu combinación de teclas, opacidad, color de acento y más
+
+## Short description
+
+Un navegador que se queda encima de tu juego: abre la wiki, el mapa y las calculadoras de tu juego con una tecla y vuelve a jugar.
+
+## Search terms
+
+1. overlay juegos
+2. overlay browser
+3. navegador para jugar
+4. wiki juego
+5. siempre visible
+6. navegador en juego
+7. segunda pantalla
+
+## Copyright and trademark info
+
+© 2026 Fabrizio Di Giuseppe. Distribuido bajo la Apache License 2.0.
+
+## Additional license terms
+
+Overlay Browser es software de código abierto, distribuido bajo la Apache License 2.0: https://github.com/siculo/overlay-browser/blob/main/LICENSE

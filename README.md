@@ -37,7 +37,7 @@ Download **`Overlay Browser-x.y.z-arm64.dmg`** (Apple Silicon) or **`-x64.dmg`**
 
 ## Getting started
 
-- On startup the window stays hidden: the app waits in the notification area (the menu bar on macOS). Press the key combination to show the overlay and press it again to hide it. By default it also hides when you click another window, for example when you go back to the game.
+- On startup the window stays hidden: the app waits in the notification area (the menu bar on macOS). Press the key combination to show the overlay and press it again to hide it. It can also hide by itself when you click another window, for example when you go back to the game: turn on *Hide the overlay when it loses focus* in the Settings or in the icon menu.
 - The app **does not appear in the taskbar** or in Alt+Tab. On Windows its icon is in the notification area, next to the clock: if you can't see it, click the **^** arrow and drag the icon onto the taskbar to keep it always visible.
   - **Click** the icon: shows or hides the overlay.
   - **Right-click**: menu with *Show/Hide*, *Home*, *Settings*, *Hide the overlay when it loses focus* and *Quit*.
@@ -158,6 +158,8 @@ npm run dist:mac     # macOS: DMG for Apple Silicon and Intel (must be built on 
 Everything that depends on the operating system lives in `platform/`, one module per system (`win32.js`, `linux.js`, `darwin.js`, and `generic.js` with Electron alone, used for the other systems). Each module declares in `features` which functions it supports; the interface is described in `platform/index.js`. A description of the whole code, for developers and AI agents, is in [`AGENTS.md`](AGENTS.md).
 
 Interface texts live in `locales/`, one JSON file per language (the file name is the language code, e.g. `it.json`). To add a language, copy `en.json` and translate its values: the app picks it up automatically. Missing keys fall back to English.
+
+The Microsoft Store listing (texts, screenshots, privacy policy) and how to submit a version are in [`store/`](store/README.md).
 
 In IntelliJ, the *Electron (npm start)* and *Electron (debug main)* run configurations are available in the `.run/` folder.
 

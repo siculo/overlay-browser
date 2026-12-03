@@ -1,0 +1,77 @@
+# Overlay Browser privacy policy
+
+*Effective date: December 3, 2026*
+
+Overlay Browser is a web browser that stays on top of games. It is free,
+open-source software made by an individual developer, Fabrizio Di Giuseppe.
+This policy applies to all versions of the app: the one from the Microsoft
+Store and those downloaded from GitHub.
+
+**In short: the app collects nothing about you and sends nothing to its
+developer.** It has no account, no analytics, no telemetry and no ads.
+What it saves stays on your computer.
+
+## What the app keeps on your computer
+
+- **Your lists and settings**: the sites you add, the lists they belong to,
+  the window's position and your settings, in a `prefs.json` file in the
+  app's data folder. A list is linked to the application it belongs to by the
+  name of that application's executable or, when it cannot be known, by the
+  title of its window.
+- **Browsing data**: cookies, cache and the data that websites store, like
+  in any browser, in the same folder. You can delete the cookies of a site
+  from the app (*Delete cookies*).
+- **A diagnostic log** (`overlay.log`) of what happens in the app, used to
+  investigate problems. It never contains the addresses or titles of the
+  pages you visit nor the keys you press. It stays on your computer: it
+  reaches the developer only if you choose to attach it to a problem report.
+
+Uninstalling the Microsoft Store version removes all of it. For the other
+versions, delete the app's data folder (see the
+[README](https://github.com/siculo/overlay-browser#preferences-and-uninstalling)).
+
+## What the app reads on your computer
+
+- **The application in the foreground** when you open the overlay (its
+  executable's name, its window's title), to show that application's list of
+  sites. It is used on your computer only.
+- **The keyboard**, to recognize the key combination that shows and hides the
+  overlay while a game has the focus. Only that combination is acted on:
+  other keys are neither recorded nor saved nor sent anywhere.
+- **Your browsers' bookmarks**, only when you choose to import them, and
+  only the bookmarks you select are added to your lists.
+
+## What the app sends over the internet
+
+- **The websites you open**, like any browser. What those websites collect is
+  governed by their own privacy policies.
+- **Your searches**, to the search engine you chose in the settings.
+- **Page titles and site icons**: the app downloads a site's page title
+  from that site when you add it, and its icon when its page loads.
+- **Update check** (not in the Microsoft Store version, which the Store
+  updates): the versions downloaded from GitHub ask GitHub's public
+  interface for newer versions at startup and every 6 hours. The request
+  contains no information about you beyond what any internet connection
+  shows (such as your IP address, under
+  [GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)).
+  It can be turned off in the settings.
+
+Links to the project's pages (in the *About* window) open in your default
+browser.
+
+## Children
+
+The app does not knowingly collect information from anyone, children
+included, because it collects none.
+
+## Changes
+
+Changes to this policy are published at this address, with a new effective
+date. Its history is in the
+[project's repository](https://github.com/siculo/overlay-browser/commits/main/store/privacy.md).
+
+## Contact
+
+Questions about this policy:
+[open an issue](https://github.com/siculo/overlay-browser/issues) on the
+project's page.
