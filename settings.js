@@ -4,7 +4,7 @@
 
 // Key -> default.
 const DEFAULT_SETTINGS = {
-  hideOnBlur: true,     // hide the overlay when it loses focus
+  hideOnBlur: false,    // hide the overlay when it loses focus
   language: 'system',   // 'system' or the code of one of the files in locales/
   opacity: 0.95,        // window opacity, from OPACITY_RANGE.min (most transparent) to 1 (opaque)
   accent: 'amber',      // accent color of the interface, one of ACCENTS

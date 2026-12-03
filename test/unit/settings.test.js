@@ -25,6 +25,12 @@ test('isValidSetting: language checked by the caller', () => {
   assert.equal(isValidSetting('language', 'xx', isLanguage), false);
 });
 
+test('the overlay does not hide when it loses focus unless asked; a saved choice is kept', () => {
+  assert.equal(DEFAULT_SETTINGS.hideOnBlur, false);
+  assert.equal(loadSettings({}).hideOnBlur, false);
+  assert.equal(loadSettings({ hideOnBlur: true }).hideOnBlur, true);
+});
+
 test('loadSettings: invalid values and unknown keys replaced by the defaults', () => {
   assert.deepEqual(loadSettings(undefined), DEFAULT_SETTINGS);
   assert.deepEqual(loadSettings('garbage'), DEFAULT_SETTINGS);
