@@ -47,6 +47,28 @@
 
 References · [Window and startup](../main.js#L1244) · [IPC bridge](../preload.js) · [Platform adapters](../platform/index.js) · [Bookmarks](../bookmarks.js)
 
+## Processes and IPC
+
+- **Main process** (`main.js`): the overlay window, preferences, tray, global shortcut and keyboard hook, site popups, update checks, context menu, Client Hints, cookies, favicon download, bookmark sources and files, diagnostic log, memory measurement. It contains no OS-specific code: everything that depends on the OS goes through `platform/`.
+- **Overlay page** (`index.html`): all the UI and the state of lists and tabs; each site page is a `<webview allowpopups>`.
+- **Bridge** (`preload.js`): exposes `window.overlay` to the page and carries the IPC channels between the two.
+- **Site pages**: run in the shared default session, with the `chrome-hints.js` session preload run in the page's world.
+
+IPC channels, grouped by subject:
+
+| Subject | Channels |
+| --- | --- |
+| State and navigation | `state:load`, `nav:home`, `nav:settings`, `win:visible`, `app:foreground` |
+| Lists and sites | `lists:save`, `lists:pin`, `site:open`, `site:openNew`, `site:title`, `site:icon`, `site:zoom`, `cookies:clear` |
+| Settings | `settings:set`, `settings:changed`, `language:set`, `shortcut:set`, `shortcut:suspend` |
+| Predefined lists | `presets:find`, `presets:applied` |
+| Bookmarks | `bookmarks:sources`, `bookmarks:read`, `bookmarks:file`, `bookmarks:export` |
+| Updates | `update:available`, `update:open`, `update:dismiss` |
+| About | `about:open`, `about:copy` |
+| Diagnostics and memory | `log:action`, `log:memory`, `log:show`, `log:clear`, `memory:get` |
+
+`main.js` sends the page the foreground app at every show (`app:foreground`), the visibility of the overlay (`win:visible`), the newer version (`update:available`) and the settings changed from the tray (`settings:changed`); the app version and the locale texts come with the initial state.
+
 ## Classes and Data Model
 
 The application uses JavaScript modules, functions, and objects. `BrowserWindow` and `Tray` are Electron classes. Lists and sites are stored as objects in `prefs.json`. Webviews are created on first access and kept in memory.
@@ -71,7 +93,7 @@ The application uses JavaScript modules, functions, and objects. `BrowserWindow`
 | icon, iconSrc (optional) |                  +------------+------------+
 +------------+-------------+                               |
              | webviews[id]                                | webviews[BROWSE]
-             | zero or one                                 | zero o una
+             | zero or one                                 | zero or one
              v                                             v
 +--------------------------+                  +-------------------------+
 | Site webview             |                  | Browse webview          |
@@ -81,6 +103,30 @@ The application uses JavaScript modules, functions, and objects. `BrowserWindow`
 `match` associates a list with an application’s executable or window title. The general list has `match: null`. `activeTab` records the last active tab for each list. When an idle webview closes, the renderer keeps its last visited URL in memory.
 
 References · [List data](../index.html#L593) · [Webview creation](../index.html#L725) · [Unloading idle webviews](../index.html#L861)
+
+### Preferences File
+
+- Location: `userData/prefs.json`, that is `%APPDATA%\overlay-browser` on Windows, `~/.config/overlay-browser` on Linux, `~/Library/Application Support/overlay-browser` on macOS; the Store version's `userData` is redirected under `%LOCALAPPDATA%\Packages\…`.
+- Contents: `version`, `settings` (validated by `settings.js`), `lists`, `pinnedList`, `presetsApplied`, `bookmarkSource`, `updateDismissed`.
+- Format version: `version`, `PREFS_VERSION`, to be raised with a conversion in `loadPrefs` when the file changes in a way older versions cannot read; no `version` = 1.
+- A file of a newer format is read as far as possible and first copied to `prefs.v<N>.json` (`keepNewerPrefs`).
+- Migrations: the old single list (`sites`) goes to the general list, without the sites of the predefined lists; until 1.0 there were two unload delays, the current list's `unloadCurrentAfter` is migrated to `settings.unloadAfter`.
+
+## Pure Logic Modules
+
+Kept out of `main.js` and `index.html` so that they can be unit tested:
+
+- `urls.js`: the page's addresses, loaded by `index.html` with a `<script>` as `OverlayUrls`: `normalizeUrl`, `addressOrSearch`, `pageKey` used by `pageMatch`, `samePage`, `sameHost`, `cookieDomain`.
+- `settings.js`: `DEFAULT_SETTINGS`, ranges, `ACCENTS`, `SEARCH_ENGINES`, `isValidSetting`, `loadSettings`.
+- `versions.js`: `parseVersion`, `compareVersions`, `newestRelease` (which GitHub release is offered).
+- `accelerator.js`: `parseAccelerator` (the shortcut as the keyboard hook sees it); `acceleratorLabel` (as it is shown: Settings page, tray tooltip, messages, with the Super key named as on each OS, Win/Cmd/Super, the saved value unchanged); also loaded by `index.html` as `OverlayAccelerator`.
+- `context-menu.js`: `contextMenuItems`, which items the context menu has, turned into the menu by `main.js`.
+
+New modules must be added to `build.files` in `package.json`.
+
+## Localization
+
+`locales/*.json`: UI texts, one file per language (code = file name); read by `main.js` and passed to the page. Language: user setting, else first available system language, else English.
 
 ## Interactions
 
