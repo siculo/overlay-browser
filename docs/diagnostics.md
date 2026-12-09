@@ -15,7 +15,7 @@ A change of what the app stores or sends over the network goes in `store/privacy
 
 Errors and crashes are always logged (`logError`), preceded once per session by the `session` line: start time, version, platform, and the current settings.
 
-Also always logged, since they must never happen: `overlay page: navigation blocked` and `overlay page: new window blocked` (the overlay's window asked to show something else), `ipc: <channel> refused, not from the overlay page` (an IPC message not sent by the overlay's page). Without the address.
+Also always logged, since they must never happen: `overlay page: navigation blocked` and `overlay page: new window blocked` (the overlay's window asked to show something else), `ipc: <channel> refused, not from the overlay page` (an IPC message not sent by the overlay's page), `site page: webview refused (...)` (a webview not added by the overlay's page or not on an http(s) address), `<site page|popup>: navigation to a local address blocked`. Without the address.
 
 ## Detailed log
 

@@ -8,6 +8,7 @@ const { OPACITY_RANGE, UNLOAD_RANGE, isValidSetting, loadSettings } = require('.
 const { newestRelease } = require('./versions');
 const { parseAccelerator, acceleratorLabel } = require('./accelerator');
 const { contextMenuItems } = require('./context-menu');
+const { isLocalUrl } = require('./urls');
 const { permissionDecision, permissionGranted, linkScheme, requestingHost } = require('./permissions');
 
 platform.configureApp(app);
@@ -765,6 +766,37 @@ app.on('web-contents-created', (_e, contents) => {
     });
     popup.on('closed', () => log('popup closed'));
     log('popup opened by a site page');
+  });
+});
+
+// ---------- site pages: webviews and navigation ----------
+//
+// Only the overlay's page adds <webview>s, and each one gets the options of
+// a plain web page whatever its attributes say: no preload, no Node, its
+// context isolated and sandboxed, and an http(s) address (the page only
+// opens those, see getWebview in index.html). The site pages and their
+// popups never navigate to local files nor to the browser's internal pages
+// (isLocalUrl, urls.js), e.g. a file dropped on a page; links to other
+// applications go on to their confirmation (see 'permissions').
+app.on('web-contents-created', (_e, contents) => {
+  contents.on('will-attach-webview', (event, webPreferences, params) => {
+    if (contents !== win?.webContents || !/^https?:\/\//i.test(params.src ?? '')) {
+      event.preventDefault();
+      logError(`site page: webview refused (${contents === win?.webContents ? 'not an http(s) address' : 'not added by the overlay page'})`);
+      return;
+    }
+    delete webPreferences.preload;
+    webPreferences.nodeIntegration = false;
+    webPreferences.nodeIntegrationInSubFrames = false;
+    webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
+  });
+  // Also on the overlay's own page, created before `win` is set: harmless,
+  // it never navigates anyway (see 'overlay window').
+  contents.on('will-navigate', (event, url) => {
+    if (!isLocalUrl(url)) return;
+    event.preventDefault();
+    logError(`${contentsKind(contents)}: navigation to a local address blocked`);
   });
 });
 

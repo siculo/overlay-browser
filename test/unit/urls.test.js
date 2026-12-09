@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { normalizeUrl, addressOrSearch, pageKey, samePage, sameHost, cookieDomain } = require('../../urls');
+const { normalizeUrl, addressOrSearch, pageKey, samePage, sameHost, cookieDomain, isLocalUrl } = require('../../urls');
 
 // Node's URL parser refuses spaces in a host, Chromium's takes them
 // (escaped): the case of "not an address" in the page is in the UI tests
@@ -65,4 +65,15 @@ test('cookieDomain: host without www., empty for other schemes', () => {
   assert.equal(cookieDomain('about:blank'), '');
   assert.equal(cookieDomain('file:///x'), '');
   assert.equal(cookieDomain('garbage'), '');
+});
+
+test('isLocalUrl: local files and internal pages, not the web nor other applications', () => {
+  for (const url of ['file:///etc/passwd', 'FILE:///C:/x.html', ' file://host/share', 'view-source:https://a.com',
+    'chrome://gpu', 'devtools://devtools/x', 'filesystem:https://a.com/x', 'chrome-extension://id/x']) {
+    assert.equal(isLocalUrl(url), true, url);
+  }
+  for (const url of ['https://a.com', 'http://a.com/file:', 'about:blank', 'blob:https://a.com/id', 'data:text/plain,x',
+    'steam://run/1', 'mailto:a@b.c', 'filex:y', '', 'nothing', undefined, null]) {
+    assert.equal(isLocalUrl(url), false, String(url));
+  }
 });

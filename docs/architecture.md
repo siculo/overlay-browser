@@ -40,7 +40,7 @@
 +------------+                                                      +--------------+
 ```
 
-- `index.html` loads `urls.js` and `accelerator.js`. `main.js` uses `settings.js`, `versions.js`, `accelerator.js`, `context-menu.js`, and `permissions.js`.
+- `index.html` loads `urls.js` and `accelerator.js`. `main.js` uses `urls.js`, `settings.js`, `versions.js`, `accelerator.js`, `context-menu.js`, and `permissions.js`.
 - `platform/index.js` selects the adapter. The adapters build on `generic.js`, call native APIs through `koffi`, and use `hosted.js` to identify applications such as Minecraft Java Edition. The Linux adapter also uses `desktop-entries.js`.
 - `main.js` gets browser profile paths from the adapter and passes them to `bookmarks.js`, which reads bookmarks and handles HTML import and export.
 - Electron loads `index.html` and its bridge in the overlay’s `BrowserWindow`. `chrome-hints.js` is a separate session preload that exposes Client Hints to web pages.
@@ -118,7 +118,7 @@ References · [List data](../index.html#L593) · [Webview creation](../index.htm
 
 Kept out of `main.js` and `index.html` so that they can be unit tested:
 
-- `urls.js`: the page's addresses, loaded by `index.html` with a `<script>` as `OverlayUrls`: `normalizeUrl`, `addressOrSearch`, `pageKey` used by `pageMatch`, `samePage`, `sameHost`, `cookieDomain`.
+- `urls.js`: the page's addresses, loaded by `index.html` with a `<script>` as `OverlayUrls`: `normalizeUrl`, `addressOrSearch`, `pageKey` used by `pageMatch`, `samePage`, `sameHost`, `cookieDomain`; also used by `main.js` for `isLocalUrl` (the addresses the site pages never navigate to).
 - `settings.js`: `DEFAULT_SETTINGS`, ranges, `ACCENTS`, `SEARCH_ENGINES`, `isValidSetting`, `loadSettings`.
 - `versions.js`: `parseVersion`, `compareVersions`, `newestRelease` (which GitHub release is offered).
 - `accelerator.js`: `parseAccelerator` (the shortcut as the keyboard hook sees it); `acceleratorLabel` (as it is shown: Settings page, tray tooltip, messages, with the Super key named as on each OS, Win/Cmd/Super, the saved value unchanged); also loaded by `index.html` as `OverlayAccelerator`.

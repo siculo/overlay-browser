@@ -51,6 +51,8 @@ Contents: [Window, shortcut and tray](#window-shortcut-and-tray) · [Site lists]
 ## Site popups and new tabs
 
 - Site pages are `<webview allowpopups>`.
+- Each webview gets the options of a plain web page whatever its attributes (`will-attach-webview`): no preload, no Node, context isolated, sandboxed; only http(s) addresses, only added by the overlay's page.
+- The site pages and their popups never navigate to local files nor to the browser's internal pages (`will-navigate`, `isLocalUrl` in `urls.js`: `file:`, `view-source:`, `chrome:`, `devtools:`…), e.g. a file dropped on a page. A list of refused schemes, not of allowed ones: the links to other applications go on to their confirmation (see [Permissions](#permissions-and-links-to-other-applications)), `blob:` documents still open.
 - What a browser opens in a tab (`target=_blank` links, `window.open` without window features, Ctrl/middle click: `disposition` `foreground-tab`/`background-tab`) is denied and sent to the page (`site:open`), which shows it in the current list's tab of the same site (same host; the opener's tab first) or asks whether to add it as a new site (`openSiteUrl`).
 - Explicit windows (`window.open` with features: logins such as "Continue with Google", which need `window.opener`) open as child windows of the overlay, always on top.
 - For the hide on blur the overlay and its popups count as one window (focus moving between them is not a blur, `overlayFocused`); the popups are hidden and shown again with the overlay (`hiddenPopups`); when one closes the overlay takes the focus back.

@@ -79,5 +79,18 @@
     return !!ha && ha === host(b);
   }
 
-  return { normalizeUrl, addressOrSearch, pageKey, samePage, sameHost, cookieDomain };
+  // Schemes a site page or popup never navigates to (main.js,
+  // 'web-contents-created'): local files and the browser's internal pages.
+  // A list of the refused schemes, not of the allowed ones: the links to
+  // other applications (steam:, mailto:...) must reach their confirmation
+  // (permissions.js), and some sites show documents from blob: addresses.
+  const LOCAL_SCHEMES = ['file', 'filesystem', 'view-source', 'chrome', 'chrome-untrusted',
+    'chrome-extension', 'chrome-search', 'devtools'];
+
+  function isLocalUrl(url) {
+    const m = /^([a-z][a-z\d+.-]*):/i.exec(typeof url === 'string' ? url.trim() : '');
+    return !!m && LOCAL_SCHEMES.includes(m[1].toLowerCase());
+  }
+
+  return { normalizeUrl, addressOrSearch, pageKey, samePage, sameHost, cookieDomain, isLocalUrl };
 }));
