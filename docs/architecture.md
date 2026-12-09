@@ -2,7 +2,7 @@
 
 ## Components and Dependencies
 
-`main.js` manages the window, system tray, preferences, and operating system integration. `index.html` manages Home, Settings, lists, and tabs. The `preload.js` bridge exposes the `window.overlay` API to the renderer.
+`main.js` manages the window, system tray, preferences, and operating system integration. `index.html` (markup, with its script `index.js` and style `index.css`) manages Home, Settings, lists, and tabs. The `preload.js` bridge exposes the `window.overlay` API to the renderer.
 
 ```svgbob
                              Operating system
@@ -40,7 +40,7 @@
 +------------+                                                      +--------------+
 ```
 
-- `index.html` loads `urls.js` and `accelerator.js`. `main.js` uses `urls.js`, `settings.js`, `versions.js`, `accelerator.js`, `context-menu.js`, and `permissions.js`.
+- `index.html` loads `urls.js`, `accelerator.js` and `index.js`. `main.js` uses `urls.js`, `settings.js`, `versions.js`, `accelerator.js`, `context-menu.js`, and `permissions.js`.
 - `platform/index.js` selects the adapter. The adapters build on `generic.js`, call native APIs through `koffi`, and use `hosted.js` to identify applications such as Minecraft Java Edition. The Linux adapter also uses `desktop-entries.js`.
 - `main.js` gets browser profile paths from the adapter and passes them to `bookmarks.js`, which reads bookmarks and handles HTML import and export.
 - Electron loads `index.html` and its bridge in the overlay’s `BrowserWindow`. `chrome-hints.js` is a separate session preload that exposes Client Hints to web pages.
@@ -50,7 +50,7 @@ References · [Window and startup](../main.js#L1244) · [IPC bridge](../preload.
 ## Processes and IPC
 
 - **Main process** (`main.js`): the overlay window, preferences, tray, global shortcut and keyboard hook, site popups, update checks, context menu, permissions of the site pages, Client Hints, cookies, favicon download, bookmark sources and files, diagnostic log, memory measurement. It contains no OS-specific code: everything that depends on the OS goes through `platform/`.
-- **Overlay page** (`index.html`): all the UI and the state of lists and tabs; each site page is a `<webview allowpopups>`.
+- **Overlay page** (`index.html`, `index.js`, `index.css`): all the UI and the state of lists and tabs; each site page is a `<webview allowpopups>`. Its Content-Security-Policy (in `index.html`) allows only the app's own scripts, styles and images, plus `data:` images (the favicons) and Electron's own style of the `<webview>` (by its hash).
 - **Bridge** (`preload.js`): exposes `window.overlay` to the page and carries the IPC channels between the two.
 - **Site pages**: run in the shared default session, with the `chrome-hints.js` session preload run in the page's world.
 
@@ -104,7 +104,7 @@ The application uses JavaScript modules, functions, and objects. `BrowserWindow`
 
 `match` associates a list with an application’s executable or window title. The general list has `match: null`. `activeTab` records the last active tab for each list. When an idle webview closes, the renderer keeps its last visited URL in memory.
 
-References · [List data](../index.html#L593) · [Webview creation](../index.html#L725) · [Unloading idle webviews](../index.html#L861)
+References · [List data](../index.js#L8) · [Webview creation](../index.js#L140) · [Unloading idle webviews](../index.js#L276)
 
 ### Preferences File
 
@@ -116,7 +116,7 @@ References · [List data](../index.html#L593) · [Webview creation](../index.htm
 
 ## Pure Logic Modules
 
-Kept out of `main.js` and `index.html` so that they can be unit tested:
+Kept out of `main.js` and the overlay page so that they can be unit tested:
 
 - `urls.js`: the page's addresses, loaded by `index.html` with a `<script>` as `OverlayUrls`: `normalizeUrl`, `addressOrSearch`, `pageKey` used by `pageMatch`, `samePage`, `sameHost`, `cookieDomain`; also used by `main.js` for `isLocalUrl` (the addresses the site pages never navigate to).
 - `settings.js`: `DEFAULT_SETTINGS`, ranges, `ACCENTS`, `SEARCH_ENGINES`, `isValidSetting`, `loadSettings`.
@@ -176,8 +176,8 @@ On platforms that support foreground detection, `beforeShow` remembers the windo
 
 ### Saving Lists and Opening Pages
 
-- **Saving a list.** `index.html` calls `window.overlay.saveLists()`. `preload.js` sends `lists:save`, and `main.js` updates `prefs.json`.
+- **Saving a list.** `index.js` calls `window.overlay.saveLists()`. `preload.js` sends `lists:save`, and `main.js` updates `prefs.json`.
 - **Opening a page in a tab.** The webview asks Electron to open a page. `main.js` sends `site:open` through the bridge, and `index.html` decides where to open it.
 - **Opening a popup.** For an explicit window request, such as a login popup, Electron creates a child `BrowserWindow` of the overlay. `main.js` coordinates its visibility and focus.
 
-References · [Showing the overlay](../main.js#L397) · [List selection](../index.html#L1763) · [Saving lists](../main.js#L1086) · [Tabs and popups](../main.js#L723)
+References · [Showing the overlay](../main.js#L397) · [List selection](../index.js#L1178) · [Saving lists](../main.js#L1086) · [Tabs and popups](../main.js#L723)

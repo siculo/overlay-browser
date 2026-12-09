@@ -35,6 +35,10 @@ async function launch({ prefs, prefsText, dir, foregroundApp = null, show = true
   // (a broken script often leaves the page apparently working).
   const pageErrors = [];
   page.on('pageerror', (err) => pageErrors.push(String(err)));
+  // So do the violations of the page's Content-Security-Policy (index.html).
+  page.on('console', (msg) => {
+    if (msg.type() === 'error' && /Content Security Policy/i.test(msg.text())) pageErrors.push(msg.text());
+  });
   await page.waitForLoadState('domcontentloaded');
   const overlay = {
     app, page, dir, pageErrors,

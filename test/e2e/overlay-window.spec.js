@@ -69,3 +69,38 @@ test('another page with the bridge is refused by every channel', async () => {
   // The overlay page itself is still answered.
   expect((await o.page.evaluate(() => window.overlay.loadState())).lists).toEqual(before);
 });
+
+test('the overlay page runs no inline or remote scripts and loads no remote images', async () => {
+  const url = server.url('/Start');
+  o = await launch({ prefs: { lists: [list(null, [site(url, 'Start')])] } });
+  const { page } = o;
+  const result = await page.evaluate(async (remote) => {
+    const inline = document.createElement('script');
+    inline.textContent = 'window.inlineRan = true;';
+    document.head.append(inline);
+    const loaded = (el) => new Promise((resolve) => { el.onload = () => resolve('loaded'); el.onerror = () => resolve('blocked'); });
+    const script = document.createElement('script');
+    script.src = remote + '/script.js';
+    const scriptDone = loaded(script);
+    document.head.append(script);
+    const img = new Image();
+    const imgDone = loaded(img);
+    img.src = remote + '/icon.png';
+    return { inline: window.inlineRan === true, script: await scriptDone, image: await imgDone };
+  }, server.base);
+  expect(result).toEqual({ inline: false, script: 'blocked', image: 'blocked' });
+  // The three violations just caused are expected (reported asynchronously):
+  // any other error still fails the test.
+  const csp = (e) => /Content Security Policy/i.test(e);
+  await expect.poll(() => o.pageErrors.filter(csp).length).toBe(3);
+  o.pageErrors.splice(0, o.pageErrors.length, ...o.pageErrors.filter((e) => !csp(e)));
+
+  // The app's own content still works: styles, the logo, a site's webview.
+  await o.page.locator('#tabs .tab').first().click();
+  await o.inSite(url, () => true);
+  expect(await page.evaluate(() => ({
+    hidden: getComputedStyle(document.querySelector('[hidden]')).display,
+    logo: document.getElementById('app-logo').naturalWidth > 0,
+    webview: getComputedStyle(document.querySelector('webview:not([style*="none"])') ?? document.querySelector('webview')).display,
+  }))).toEqual({ hidden: 'none', logo: true, webview: 'flex' });
+});

@@ -88,7 +88,7 @@ function loadPrefs() {
     lists: loadLists(loaded),
     pinnedList: typeof loaded.pinnedList === 'string' ? loaded.pinnedList : null,
     // Executables whose predefined list was already loaded automatically
-    // (see index.html): it is not loaded again if the list is removed.
+    // (see index.js): it is not loaded again if the list is removed.
     presetsApplied: Array.isArray(loaded.presetsApplied) ? loaded.presetsApplied.filter((x) => typeof x === 'string') : [],
     window: loaded.window ?? null,
     shortcut: typeof loaded.shortcut === 'string' && loaded.shortcut ? loaded.shortcut : DEFAULT_SHORTCUT,
@@ -115,7 +115,7 @@ function keepNewerPrefs(version) {
   }
 }
 
-// Site lists: one per application (see index.html), plus the general list
+// Site lists: one per application (see index.js), plus the general list
 // (match null), used when no application is detected, which always exists.
 // Before lists existed there was a single list (`sites`, `activeTab`): its
 // sites go to the general list, except those of the predefined lists (the
@@ -340,7 +340,7 @@ function presetUrls() {
   return urls;
 }
 
-// Predefined list for an executable (normalized, see index.html), or null:
+// Predefined list for an executable (normalized, see index.js), or null:
 // { name, sites: [{ url, title }] }.
 async function findPreset(exe) {
   if (!PRESETS_ENABLED) return null;
@@ -774,7 +774,7 @@ app.on('web-contents-created', (_e, contents) => {
 // Only the overlay's page adds <webview>s, and each one gets the options of
 // a plain web page whatever its attributes say: no preload, no Node, its
 // context isolated and sandboxed, and an http(s) address (the page only
-// opens those, see getWebview in index.html). The site pages and their
+// opens those, see getWebview in index.js). The site pages and their
 // popups never navigate to local files nor to the browser's internal pages
 // (isLocalUrl, urls.js), e.g. a file dropped on a page; links to other
 // applications go on to their confirmation (see 'permissions').
@@ -1120,7 +1120,7 @@ handle('update:dismiss', () => {
 });
 // Shows overlay.log in the file manager (created empty if missing), e.g. to send it.
 // User actions in the page (tabs, sites, lists...), see logAction in
-// index.html. Only with the verbose log.
+// index.js. Only with the verbose log.
 on('log:action', (_e, msg) => {
   if (typeof msg === 'string' && msg) log(`ui: ${msg.slice(0, 300)}`);
 });
@@ -1142,7 +1142,7 @@ handle('log:show', () => {
   shell.showItemInFolder(logFile());
 });
 // Removes the cookies of a domain (the host of the active page without
-// "www.", see cookieDomain in index.html) from the session shared by all the
+// "www.", see cookieDomain in index.js) from the session shared by all the
 // site pages and their popups: those of the domain, of its subdomains and
 // of its parent domains (sent to the page as well, e.g. ".example.com" for
 // "wiki.example.com"). Returns how many were removed.
@@ -1199,7 +1199,7 @@ function memoryForLog() {
     return `not measurable (${err})`;
   }
 }
-// Pages loaded and closed (see logMemory in index.html), with the memory
+// Pages loaded and closed (see logMemory in index.js), with the memory
 // after the change. Only with the verbose log: measuring has a cost.
 on('log:memory', (_e, msg) => {
   if (verboseLog() && typeof msg === 'string' && msg) log(`memory: ${msg.slice(0, 300)}; ${memoryForLog()}`);

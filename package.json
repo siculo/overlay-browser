@@ -46,6 +46,8 @@
       "permissions.js",
       "platform/**/*",
       "index.html",
+      "index.js",
+      "index.css",
       "locales/**/*",
       "lists/**/*.json",
       "assets/**/*",

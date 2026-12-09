@@ -39,7 +39,8 @@ like a web page. `helpers.js`:
   (reached from the main process: Playwright does not see webviews as pages).
 - `o.savedPrefs()`: `prefs.json` as on disk.
 - `o.close({ keepDir })`: closes the app (and removes its folder unless
-  `keepDir`); a JavaScript error in the overlay page fails the test there.
+  `keepDir`); a JavaScript error in the overlay page, or a violation of its
+  Content-Security-Policy, fails the test there.
 - `startServer()`: local web server with test pages (`/<name>` has the
   title `<name>`, `?blank=` a `target=_blank` link, `?open=` a
   `window.open` button, a favicon): tests never use the network, except
