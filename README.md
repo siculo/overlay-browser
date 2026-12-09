@@ -155,7 +155,7 @@ npm run dist:linux   # Linux: AppImage (must be built on Linux)
 npm run dist:mac     # macOS: DMG for Apple Silicon and Intel (must be built on macOS)
 ```
 
-Everything that depends on the operating system lives in `platform/`, one module per system (`win32.js`, `linux.js`, `darwin.js`, and `generic.js` with Electron alone, used for the other systems). Each module declares in `features` which functions it supports; the interface is described in `platform/index.js`. A description of the whole code, for developers and AI agents, is in [`docs/`](docs/) (architecture, features, platforms, diagnostic log, build); the development guidelines and the branch rules are in [`AGENTS.md`](AGENTS.md).
+Everything that depends on the operating system lives in `platform/`, one module per system (`win32.js`, `linux.js`, `darwin.js`, and `generic.js` with Electron alone, used for the other systems). Each module declares in `features` which functions it supports; the interface is described in `platform/index.js`. A description of the whole code, for developers and AI agents, is in [`docs/`](docs/) (architecture, features, platforms, diagnostic log, build, security); the development guidelines and the branch rules are in [`AGENTS.md`](AGENTS.md).
 
 Interface texts live in `locales/`, one JSON file per language (the file name is the language code, e.g. `it.json`). To add a language, copy `en.json` and translate its values: the app picks it up automatically. Missing keys fall back to English.
 
