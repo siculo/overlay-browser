@@ -109,6 +109,7 @@ References · [List data](../index.js#L8) · [Webview creation](../index.js#L140
 ### Preferences File
 
 - Location: `userData/prefs.json`, that is `%APPDATA%\overlay-browser` on Windows, `~/.config/overlay-browser` on Linux, `~/Library/Application Support/overlay-browser` on macOS; the Store version's `userData` is redirected under `%LOCALAPPDATA%\Packages\…`.
+- Run from the sources (`npm start`, `app.isPackaged` false) the folder is `overlay-browser-dev` (`data-dir.js`): the packages encrypt the cookies, which the Electron of `node_modules` cannot read (see the fuses in [build.md](build.md)). When it does not exist yet, it is created with a copy of the packaged app's `prefs.json` only (lists, settings; no cookies nor browsing data); afterwards the two are independent. The UI tests use their own folder (`OVERLAY_TEST_DIR`).
 - Contents: `version`, `settings` (validated by `settings.js`), `lists`, `pinnedList`, `presetsApplied`, `bookmarkSource`, `updateDismissed`.
 - Format version: `version`, `PREFS_VERSION`, to be raised with a conversion in `loadPrefs` when the file changes in a way older versions cannot read; no `version` = 1.
 - A file of a newer format is read as far as possible and first copied to `prefs.v<N>.json` (`keepNewerPrefs`).
@@ -122,6 +123,7 @@ Kept out of `main.js` and the overlay page so that they can be unit tested:
 - `settings.js`: `DEFAULT_SETTINGS`, ranges, `ACCENTS`, `SEARCH_ENGINES`, `isValidSetting`, `loadSettings`.
 - `versions.js`: `parseVersion`, `compareVersions`, `newestRelease` (which GitHub release is offered).
 - `accelerator.js`: `parseAccelerator` (the shortcut as the keyboard hook sees it); `acceleratorLabel` (as it is shown: Settings page, tray tooltip, messages, with the Super key named as on each OS, Win/Cmd/Super, the saved value unchanged); also loaded by `index.html` as `OverlayAccelerator`.
+- `data-dir.js`: `userDataDir` (the data folder of the packages, of the app run from the sources, of a test), `seedDevData` (the first development folder, from the packaged app's preferences).
 - `context-menu.js`: `contextMenuItems`, which items the context menu has, turned into the menu by `main.js`.
 - `permissions.js`: `permissionDecision` (allow, deny or ask the user, for the permissions asked by the site pages), `permissionGranted` (the synchronous checks), `linkScheme` and `requestingHost` (shown in the confirmation of a link to another application).
 

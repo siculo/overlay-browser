@@ -46,6 +46,7 @@
       "accelerator.js",
       "context-menu.js",
       "permissions.js",
+      "data-dir.js",
       "platform/**/*",
       "index.html",
       "index.js",

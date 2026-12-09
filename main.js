@@ -9,6 +9,7 @@ const { newestRelease } = require('./versions');
 const { parseAccelerator, acceleratorLabel } = require('./accelerator');
 const { contextMenuItems } = require('./context-menu');
 const { isLocalUrl } = require('./urls');
+const { userDataDir, seedDevData } = require('./data-dir');
 const { permissionDecision, permissionGranted, linkScheme, requestingHost } = require('./permissions');
 
 platform.configureApp(app);
@@ -55,8 +56,21 @@ function applyOpacity() {
 const TEST_DIR = process.env.OVERLAY_TEST_DIR || null;
 
 // Fixed data folder: without this line the packaged app would use the
-// productName ("Overlay Browser") and would not find the existing preferences.
-app.setPath('userData', TEST_DIR ? path.resolve(TEST_DIR) : path.join(app.getPath('appData'), 'overlay-browser'));
+// productName ("Overlay Browser") and would not find the existing
+// preferences. Run from the sources, a folder of its own, started from the
+// packaged app's preferences (see data-dir.js).
+{
+  const appData = app.getPath('appData');
+  const dir = userDataDir({ appData, packaged: app.isPackaged, testDir: TEST_DIR });
+  if (!app.isPackaged && !TEST_DIR) {
+    try {
+      seedDevData(dir, userDataDir({ appData, packaged: true }));
+    } catch (err) {
+      console.error('Cannot prepare the development data folder:', err);
+    }
+  }
+  app.setPath('userData', dir);
+}
 
 // Same user agent as Chrome: without the app and Electron versions that
 // Electron adds, some sites (Google sign-in above all) refuse the login as an
