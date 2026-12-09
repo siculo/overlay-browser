@@ -1,6 +1,6 @@
 # Overlay Browser privacy policy
 
-*Effective date: December 3, 2026*
+*Effective date: December 9, 2026*
 
 Overlay Browser is a web browser that stays on top of games. It is free,
 open-source software made by an individual developer, Fabrizio Di Giuseppe.
