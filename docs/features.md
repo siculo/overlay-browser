@@ -2,13 +2,14 @@
 
 What each feature does and where it is implemented. The overall structure is in [architecture.md](architecture.md), the OS-dependent parts in [platforms.md](platforms.md), the diagnostic log in [diagnostics.md](diagnostics.md).
 
-Contents: [Window, shortcut and tray](#window-shortcut-and-tray) · [Site lists](#site-lists) · [Home](#home) · [Site tabs](#site-tabs) · [Browse tab](#browse-tab-free-browsing) · [Page menu](#page-menu-) · [Site popups and new tabs](#site-popups-and-new-tabs) · [Context menu](#context-menu) · [Unloading of unused pages and memory](#unloading-of-unused-pages-and-memory) · [Settings page](#settings-page) · [Bookmarks](#bookmarks-import-and-export) · [Predefined lists](#predefined-lists) · [Update checks](#update-checks) · [Google login](#google-login-user-agent-and-client-hints)
+Contents: [Window, shortcut and tray](#window-shortcut-and-tray) · [Site lists](#site-lists) · [Home](#home) · [Site tabs](#site-tabs) · [Browse tab](#browse-tab-free-browsing) · [Page menu](#page-menu-) · [Site popups and new tabs](#site-popups-and-new-tabs) · [Context menu](#context-menu) · [Permissions and links to other applications](#permissions-and-links-to-other-applications) · [Downloads](#downloads) · [Unloading of unused pages and memory](#unloading-of-unused-pages-and-memory) · [Settings page](#settings-page) · [Bookmarks](#bookmarks-import-and-export) · [Predefined lists](#predefined-lists) · [Update checks](#update-checks) · [Google login](#google-login-user-agent-and-client-hints)
 
 ## Window, shortcut and tray
 
 - Shown/hidden with a global shortcut (`platform.defaultShortcut`) or from the notification area icon.
 - Shortcut: globalShortcut + `uiohook-napi` keyboard hook, required in game (no hook on macOS, see [platforms.md](platforms.md)). The log records which source fired (hook/globalShortcut).
 - Tray menu: Show/Hide, Home, Settings, the "hide when it loses focus" option as a checkbox (`settings.hideOnBlur`, the same as on the Settings page, which is told of the change, `settings:changed`), Quit.
+- The window shows only the overlay's page, which has the bridge to the main process (`protectOverlayWindow`): it never navigates (`will-navigate` always prevented: a link or file dropped on it, a form, a script changing `location`; `index.html` is loaded by `loadFile`, its `#` links stay in the page) and opens no windows (`setWindowOpenHandler`). The site pages are `<webview>`s, not affected.
 - Opacity (`settings.opacity`): applied by the page via CSS when `state.platform.opacity === 'css'`, natively by `main.js` otherwise, hidden when `'none'`.
 
 ## Site lists
@@ -30,6 +31,7 @@ Contents: [Window, shortcut and tray](#window-shortcut-and-tray) · [Site lists]
 
 - Tabs of the current list: one `<webview>` per site, created when its tab is first opened. Tabs reordered by dragging (`makeSortable`).
 - The site's name follows the title of its page while the page is on the site's address, ignoring query and fragment (`samePage`), e.g. a renamed Google document.
+- Titles of new sites without a name: read by `main.js` from the page's HTML (`site:title`, `fetchTitle`). `fetchTitle` and `fetchIcon` take http(s) addresses only (`net.fetch` would also read local files) and stop reading at their limit (`readBody`: the first 200 KB of a page; an icon over 256 KB is dropped), without downloading the rest. `fetchTitle` uses a session of its own, in memory (`ownFetch`, partition `app-requests`): the site, not open yet, does not get the cookies of the site pages; `fetchIcon` uses the site pages' session, with their cookies, since the page is already open (the favicons of sites behind a bot check or a login still load).
 - Favicon: shown with the same rule (`page-favicon-updated`, `setSiteIcon`), downloaded by `main.js` (`site:icon`, `fetchIcon`: the overlay page is cross-site for the site, so `Cross-Origin-Resource-Policy` or hotlink protection would block an `<img>` there) and kept in the prefs as a data: URL (`site.icon`, its address in `site.iconSrc`), reset when the address changes, taken over by Pin.
 - The address field is editable: an address on the host of the tab's page (`sameHost`: ignoring http/https and `www.`) opens in the tab; one on another host (or a search) opens in the Browse tab after a confirmation, the site's tab keeping its page (`openInSiteTab`).
 - "Pin" is also available, but disabled on the tab's own address (see [Browse tab](#browse-tab-free-browsing)).
@@ -50,10 +52,14 @@ Contents: [Window, shortcut and tray](#window-shortcut-and-tray) · [Site lists]
 ## Site popups and new tabs
 
 - Site pages are `<webview allowpopups>`.
+- Each webview gets the options of a plain web page whatever its attributes (`will-attach-webview`): no preload, no Node, context isolated, sandboxed; only http(s) addresses, only added by the overlay's page.
+- The site pages and their popups never navigate to local files nor to the browser's internal pages (`will-navigate`, `isLocalUrl` in `urls.js`: `file:`, `view-source:`, `chrome:`, `devtools:`…), e.g. a file dropped on a page. A list of refused schemes, not of allowed ones: the links to other applications go on to their confirmation (see [Permissions](#permissions-and-links-to-other-applications)), `blob:` documents still open.
 - What a browser opens in a tab (`target=_blank` links, `window.open` without window features, Ctrl/middle click: `disposition` `foreground-tab`/`background-tab`) is denied and sent to the page (`site:open`), which shows it in the current list's tab of the same site (same host; the opener's tab first) or asks whether to add it as a new site (`openSiteUrl`).
-- Explicit windows (`window.open` with features: logins such as "Continue with Google", which need `window.opener`) open as child windows of the overlay, always on top.
+- Explicit windows (`window.open` with features: logins such as "Continue with Google", which need `window.opener`) open as child windows of the overlay, always on top, also when a popup opens them (`handleWindowOpen`, set on the site pages and on each popup).
+- A popup has no address bar: its title is the origin of its page (`popupTitle` in `urls.js`, updated at each navigation), never the page's title, which could imitate another site's address. Host and port; internationalized names in their `xn--` form, so that a look-alike of a known name shows; "Not secure" (`popup.notSecure`) for http; the scheme alone without an origin (`data:`), `about:blank` as it is.
+- At most 5 popups open at a time (`MAX_POPUPS`, counted from their opening to their closing): beyond, `window.open` gets nothing.
 - For the hide on blur the overlay and its popups count as one window (focus moving between them is not a blur, `overlayFocused`); the popups are hidden and shown again with the overlay (`hiddenPopups`); when one closes the overlay takes the focus back.
-- While the system file dialog for bookmarks is open the overlay does not hide on blur (`fileDialogOpen`).
+- While a system dialog is open (bookmark files, confirmation of a link to another application) the overlay does not hide on blur (`dialogOpen`, `withDialog`).
 
 ## Context menu
 
@@ -63,6 +69,24 @@ Contents: [Window, shortcut and tray](#window-shortcut-and-tray) · [Site lists]
 - On text that cannot be edited: Copy and Select All only, anywhere in the site pages and their popups; in the overlay page only on a read-only text field (`formControlType`) or a selection.
 - On a link of the site pages, first Open link in new tab (http(s) only; `site:openNew`: the page asks whether to add it as a new tab of the current list, after the tab it comes from, and does nothing if refused; a tab already on that address is shown instead, `openLinkInNewTab`) and Copy link.
 - On an image (`mediaType`, `hasImageContents`): Copy image (`copyImageAt`), after the link items.
+
+## Permissions and links to other applications
+
+Without a handler Electron grants every permission a page asks for. `setupPermissions` in `main.js` sets the handlers of the default session (site pages and their popups); the decisions are in `permissions.js`:
+
+- Granted: `fullscreen` (videos) and `clipboard-sanitized-write` (the sites' "copy" buttons).
+- Denied: everything else (camera, microphone, location, notifications, reading the clipboard, screen capture, MIDI, pointer and keyboard lock, file system, permissions unknown today). The synchronous checks (`setPermissionCheckHandler`, e.g. `navigator.permissions.query`) answer the same; devices (HID, USB, serial) are always denied (`setDevicePermissionHandler`).
+- Links to other applications (`openExternal`: `steam:`, `mailto:`…): a system dialog asks every time, naming the site and the link's scheme (`confirmExternalLink`; Cancel is the default). Never asked, always denied: files, network shares (`smb:` and similar, which on Windows can send the network credentials), Windows handlers abused to run code (`ms-msdt:`, `search-ms:`…), the schemes the overlay opens itself; also while the overlay is hidden or another confirmation is open.
+
+## Downloads
+
+Without a handler Electron saves what a page downloads after its own save dialog, which the overlay does not know about (it could hide on blur), with no sign of the site asking and no limit. `setupDownloads` in `main.js` handles `will-download` of the default session (site pages and their popups):
+
+- The download starts paused into `download-parts` in the data folder (Electron wants the file's path at once; the folder is emptied at each start).
+- A confirmation of the app names the site and the file (`shownFileName` in `downloads.js`: without control characters nor bidirectional overrides, which could disguise `photo\u202Egpj.exe` as `photoexe.jpg`; at most 100 characters, extension kept). Programs, scripts, installers and shortcuts of the three systems (`isRunnableFile`) get a warning (`download.detailRunnable`).
+- Then the system save dialog, in the Downloads folder with the file's name. Both are opened with `withDialog`: the overlay does not hide on blur meanwhile.
+- The download goes on, and the file moves to the chosen path when complete (copied when on another disk). Cancelled, denied or failed: the partial file is deleted.
+- One confirmation at a time and none while the overlay is hidden (`downloadConfirmOpen`): the others are denied, as for the links to other applications.
 
 ## Unloading of unused pages and memory
 
@@ -106,7 +130,7 @@ Besides the settings described in the other sections (shortcut, hide on blur, un
 
 ## Update checks
 
-- The GitHub releases (`RELEASES_API`) are checked 10 s after startup and then every 6 hours (`checkForUpdate`, `settings.checkUpdates`, Settings, Behavior section).
+- The GitHub releases (`RELEASES_API`) are checked 10 s after startup and then every 6 hours, from the session of the app's own requests (`ownFetch`), without the cookies of the site pages (a GitHub login in the overlay would tie the check to the account; `checkForUpdate`, `settings.checkUpdates`, Settings, Behavior section).
 - Not in the Store version (`process.windowsStore`: option hidden); not in test mode.
 - Prereleases count only when the running version is a prerelease (`newestRelease`).
 - The newer version is sent to the page (`update:available`), which shows it next to the app version at the top of the Home (`#app-update`, a link to the release page) and as a strip below the navigation bar (`#update`) with a button opening the release page in the system browser (`update:open`) and a close button (`update:dismiss`, `prefs.updateDismissed`: the strip is not shown again for that version, the Home still shows it).

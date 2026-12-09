@@ -1,5 +1,6 @@
 const { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, screen, session, shell, Tray, webContents } = require('electron');
 const fs = require('fs');
+const { pathToFileURL } = require('url');
 const path = require('path');
 const platform = require('./platform');
 const bookmarks = require('./bookmarks');
@@ -7,6 +8,11 @@ const { OPACITY_RANGE, UNLOAD_RANGE, isValidSetting, loadSettings } = require('.
 const { newestRelease } = require('./versions');
 const { parseAccelerator, acceleratorLabel } = require('./accelerator');
 const { contextMenuItems } = require('./context-menu');
+const { isLocalUrl, popupTitle } = require('./urls');
+const { userDataDir, seedDevData } = require('./data-dir');
+const { permissionDecision, permissionGranted, linkScheme, requestingHost } = require('./permissions');
+const { shownFileName, isRunnableFile } = require('./downloads');
+const crypto = require('crypto');
 
 platform.configureApp(app);
 
@@ -51,9 +57,27 @@ function applyOpacity() {
 // opened over is set by the test (see global.overlayTest at the end).
 const TEST_DIR = process.env.OVERLAY_TEST_DIR || null;
 
+// In the tests a fake camera and microphone (no permission granted by
+// them): a request from a site reaches the permission handler on any
+// machine, also without such devices (the CI's).
+if (TEST_DIR) app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+
 // Fixed data folder: without this line the packaged app would use the
-// productName ("Overlay Browser") and would not find the existing preferences.
-app.setPath('userData', TEST_DIR ? path.resolve(TEST_DIR) : path.join(app.getPath('appData'), 'overlay-browser'));
+// productName ("Overlay Browser") and would not find the existing
+// preferences. Run from the sources, a folder of its own, started from the
+// packaged app's preferences (see data-dir.js).
+{
+  const appData = app.getPath('appData');
+  const dir = userDataDir({ appData, packaged: app.isPackaged, testDir: TEST_DIR });
+  if (!app.isPackaged && !TEST_DIR) {
+    try {
+      seedDevData(dir, userDataDir({ appData, packaged: true }));
+    } catch (err) {
+      console.error('Cannot prepare the development data folder:', err);
+    }
+  }
+  app.setPath('userData', dir);
+}
 
 // Same user agent as Chrome: without the app and Electron versions that
 // Electron adds, some sites (Google sign-in above all) refuse the login as an
@@ -85,7 +109,7 @@ function loadPrefs() {
     lists: loadLists(loaded),
     pinnedList: typeof loaded.pinnedList === 'string' ? loaded.pinnedList : null,
     // Executables whose predefined list was already loaded automatically
-    // (see index.html): it is not loaded again if the list is removed.
+    // (see index.js): it is not loaded again if the list is removed.
     presetsApplied: Array.isArray(loaded.presetsApplied) ? loaded.presetsApplied.filter((x) => typeof x === 'string') : [],
     window: loaded.window ?? null,
     shortcut: typeof loaded.shortcut === 'string' && loaded.shortcut ? loaded.shortcut : DEFAULT_SHORTCUT,
@@ -112,7 +136,7 @@ function keepNewerPrefs(version) {
   }
 }
 
-// Site lists: one per application (see index.html), plus the general list
+// Site lists: one per application (see index.js), plus the general list
 // (match null), used when no application is detected, which always exists.
 // Before lists existed there was a single list (`sites`, `activeTab`): its
 // sites go to the general list, except those of the predefined lists (the
@@ -264,13 +288,49 @@ function decodeEntities(s) {
   });
 }
 
-// Reads the page's <title>. Returns null if the site does not respond
-// or has no title in the HTML (e.g. apps that set it via JavaScript).
-async function fetchTitle(url) {
+// At most the first `max` bytes of a response's body, without downloading
+// the rest (the request is cancelled); with `whole`, null if the body is
+// longer than that.
+async function readBody(res, max, { whole = false } = {}) {
+  const reader = res.body?.getReader();
+  if (!reader) return Buffer.alloc(0);
+  const chunks = [];
+  let size = 0;
   try {
-    const res = await net.fetch(url, { signal: AbortSignal.timeout(8000) });
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      size += value.length;
+      if (size > max) {
+        if (whole) return null;
+        break;
+      }
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+  return Buffer.concat(chunks).subarray(0, max);
+}
+
+// Requests of the app itself, not of a page the user opened (the title of
+// a site being added, the update check): from a session of their own, in
+// memory, without the cookies of the site pages. A site would otherwise
+// see a visit of the logged-in user, and GitHub could tie the update check
+// to the user's account.
+const ownFetch = (url, options) => session.fromPartition('app-requests').fetch(url, options);
+
+// Reads the page's <title> (http(s) only: fetch would also read local
+// files), from the first TITLE_MAX bytes of the page. Returns null if the
+// site does not respond or has no title in the HTML (e.g. apps that set it
+// via JavaScript).
+const TITLE_MAX = 200_000;
+async function fetchTitle(url) {
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return null;
+  try {
+    const res = await ownFetch(url, { signal: AbortSignal.timeout(8000) });
     if (!res.ok) return null;
-    const html = (await res.text()).slice(0, 200_000);
+    const html = (await readBody(res, TITLE_MAX)).toString('utf8');
     const m = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
     const title = m && decodeEntities(m[1]).replace(/\s+/g, ' ').trim();
     return title || null;
@@ -284,7 +344,9 @@ async function fetchTitle(url) {
 // (file://) is cross-site for the site, and the favicons sent with
 // `Cross-Origin-Resource-Policy: same-site` (e.g. starcitizen.tools) or
 // protected against hotlinking would not load. Same session as the site
-// pages (cookies). Images only, at most ICON_MAX bytes.
+// pages, with their cookies: the page is already open, so the site learns
+// nothing new, and the favicons of sites behind a bot check (Cloudflare's
+// cookie) or a login still load. Images only, at most ICON_MAX bytes.
 const ICON_MAX = 256 * 1024;
 async function fetchIcon(url) {
   if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return null;
@@ -293,8 +355,8 @@ async function fetchIcon(url) {
     if (!res.ok) return null;
     const type = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
     if (!type.startsWith('image/')) return null;
-    const body = Buffer.from(await res.arrayBuffer());
-    if (!body.length || body.length > ICON_MAX) return null;
+    const body = await readBody(res, ICON_MAX, { whole: true });
+    if (!body?.length) return null;
     return `data:${type};base64,${body.toString('base64')}`;
   } catch {
     return null;
@@ -337,7 +399,7 @@ function presetUrls() {
   return urls;
 }
 
-// Predefined list for an executable (normalized, see index.html), or null:
+// Predefined list for an executable (normalized, see index.js), or null:
 // { name, sites: [{ url, title }] }.
 async function findPreset(exe) {
   if (!PRESETS_ENABLED) return null;
@@ -492,7 +554,7 @@ function onOverlayBlur(blurred) {
 
 // `blurred`: the window that lost the focus, the one to give it back to.
 function hideOnBlur(blurred) {
-  if (!prefs.settings.hideOnBlur || !win.isVisible() || overlayFocused() || fileDialogOpen) return;
+  if (!prefs.settings.hideOnBlur || !win.isVisible() || overlayFocused() || dialogOpen) return;
   let owns = null;
   try {
     owns = platform.ownsForeground(win);
@@ -717,8 +779,60 @@ function setShortcut(accelerator) {
 // add the site to the list. The windows the site explicitly asks for
 // (window.open with window features, e.g. "Continue with Google": the popup
 // reports the result to the page that opened it) are allowed, as child
-// windows of the overlay, on top of it, without menu bar.
+// windows of the overlay, on top of it, without menu bar, also when a popup
+// opens them. Their title is the origin of their page (popupTitle, urls.js),
+// never the page's title: with no address bar it is how the user tells a
+// login page from an imitation. At most MAX_POPUPS open at a time: a page
+// cannot cover the screen with windows on top.
 const TAB_DISPOSITIONS = new Set(['foreground-tab', 'background-tab']);
+const MAX_POPUPS = 5;
+let popupCount = 0; // allowed, from the handler until 'closed'
+
+function handleWindowOpen(contents) {
+  contents.setWindowOpenHandler(({ url, disposition }) => {
+    if (TAB_DISPOSITIONS.has(disposition)) {
+      if (/^https?:/i.test(url)) win.webContents.send('site:open', url, contents.id);
+      return { action: 'deny' };
+    }
+    if (popupCount >= MAX_POPUPS) {
+      log('popup denied: too many open');
+      return { action: 'deny' };
+    }
+    popupCount++;
+    return {
+      action: 'allow',
+      overrideBrowserWindowOptions: { parent: win, icon: ICON_PATH, autoHideMenuBar: true },
+    };
+  });
+  contents.on('did-create-window', (popup, details) => {
+    popup.removeMenu();
+    popup.setAlwaysOnTop(true, ...platform.topLevel);
+    const showOrigin = (url) => {
+      if (!popup.isDestroyed()) popup.setTitle(popupTitle(url, t('popup.notSecure')));
+    };
+    popup.on('page-title-updated', (event) => event.preventDefault());
+    popup.webContents.on('did-navigate', (_e, url) => showOrigin(url));
+    popup.webContents.on('did-navigate-in-page', (_e, url) => showOrigin(url));
+    showOrigin(details.url);
+    // A popup that closes (e.g. at the end of a login) loses the focus: that
+    // is not a blur of the overlay, which gets the focus back ('closed').
+    // Counted as one, it could hide the overlay when the blur arrives before
+    // the focus is back, or after the popup is no longer a child window.
+    let closing = false;
+    popup.on('close', () => { closing = true; });
+    popup.on('blur', () => { if (!closing) onOverlayBlur(popup); });
+    // When the popup closes (e.g. at the end of a login) the overlay takes
+    // the focus back, otherwise it would not notice the next blur.
+    popup.on('closed', () => {
+      popupCount--;
+      popupClosedAt = Date.now();
+      if (!win.isDestroyed() && win.isVisible() && !overlayFocused()) win.focus();
+    });
+    popup.on('closed', () => log('popup closed'));
+    log('popup opened by a site page');
+    handleWindowOpen(popup.webContents);
+  });
+}
 
 app.on('web-contents-created', (_e, contents) => {
   if (contents.getType() !== 'webview') return;
@@ -735,34 +849,37 @@ app.on('web-contents-created', (_e, contents) => {
     event.preventDefault();
     contents.hostWebContents?.send('site:zoom', direction, contents.id);
   });
-  contents.setWindowOpenHandler(({ url, disposition }) => {
-    if (TAB_DISPOSITIONS.has(disposition)) {
-      if (/^https?:/i.test(url)) win.webContents.send('site:open', url, contents.id);
-      return { action: 'deny' };
+  handleWindowOpen(contents);
+});
+
+// ---------- site pages: webviews and navigation ----------
+//
+// Only the overlay's page adds <webview>s, and each one gets the options of
+// a plain web page whatever its attributes say: no preload, no Node, its
+// context isolated and sandboxed, and an http(s) address (the page only
+// opens those, see getWebview in index.js). The site pages and their
+// popups never navigate to local files nor to the browser's internal pages
+// (isLocalUrl, urls.js), e.g. a file dropped on a page; links to other
+// applications go on to their confirmation (see 'permissions').
+app.on('web-contents-created', (_e, contents) => {
+  contents.on('will-attach-webview', (event, webPreferences, params) => {
+    if (contents !== win?.webContents || !/^https?:\/\//i.test(params.src ?? '')) {
+      event.preventDefault();
+      logError(`site page: webview refused (${contents === win?.webContents ? 'not an http(s) address' : 'not added by the overlay page'})`);
+      return;
     }
-    return {
-      action: 'allow',
-      overrideBrowserWindowOptions: { parent: win, icon: ICON_PATH, autoHideMenuBar: true },
-    };
+    delete webPreferences.preload;
+    webPreferences.nodeIntegration = false;
+    webPreferences.nodeIntegrationInSubFrames = false;
+    webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
   });
-  contents.on('did-create-window', (popup) => {
-    popup.removeMenu();
-    popup.setAlwaysOnTop(true, ...platform.topLevel);
-    // A popup that closes (e.g. at the end of a login) loses the focus: that
-    // is not a blur of the overlay, which gets the focus back ('closed').
-    // Counted as one, it could hide the overlay when the blur arrives before
-    // the focus is back, or after the popup is no longer a child window.
-    let closing = false;
-    popup.on('close', () => { closing = true; });
-    popup.on('blur', () => { if (!closing) onOverlayBlur(popup); });
-    // When the popup closes (e.g. at the end of a login) the overlay takes
-    // the focus back, otherwise it would not notice the next blur.
-    popup.on('closed', () => {
-      popupClosedAt = Date.now();
-      if (!win.isDestroyed() && win.isVisible() && !overlayFocused()) win.focus();
-    });
-    popup.on('closed', () => log('popup closed'));
-    log('popup opened by a site page');
+  // Also on the overlay's own page, created before `win` is set: harmless,
+  // it never navigates anyway (see 'overlay window').
+  contents.on('will-navigate', (event, url) => {
+    if (!isLocalUrl(url)) return;
+    event.preventDefault();
+    logError(`${contentsKind(contents)}: navigation to a local address blocked`);
   });
 });
 
@@ -831,9 +948,202 @@ function setupClientHints() {
   });
 }
 
-// ---------- IPC ----------
+// ---------- permissions ----------
+//
+// Without a handler Electron grants every permission asked by a page. The
+// site pages and their popups (the shared default session) get only
+// fullscreen and writing to the clipboard; a link to another application
+// (steam:, mailto:...) opens after the user confirms it, every time, and
+// never for files and network shares; everything else is denied, devices
+// (HID, USB, serial) included. Which permissions: permissions.js.
 
-ipcMain.handle('state:load', () => ({
+// One confirmation at a time: a page that keeps opening links gets the
+// others denied instead of a series of dialogs.
+let externalConfirmOpen = false;
+
+async function confirmExternalLink(contents, details) {
+  // Not while the overlay is hidden: the user would not know which page asks.
+  if (externalConfirmOpen || !win.isVisible()) {
+    log('external link: denied (overlay hidden or confirmation already open)');
+    return false;
+  }
+  externalConfirmOpen = true;
+  try {
+    const host = contents?.hostWebContents || contents;
+    const parent = (host && BrowserWindow.fromWebContents(host)) || win;
+    const site = requestingHost(details.requestingUrl);
+    const scheme = linkScheme(details.externalURL);
+    const { response } = await withDialog(() => dialog.showMessageBox(parent, {
+      type: 'question',
+      buttons: [t('external.open'), t('external.cancel')],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+      message: site ? t('external.message', { site, scheme }) : t('external.messageNoSite', { scheme }),
+      detail: t('external.detail'),
+    }));
+    log(`external link: ${response === 0 ? 'opened' : 'cancelled'}`);
+    return response === 0;
+  } catch (err) {
+    logError(`external link: ERROR in the confirmation: ${err?.stack || err}`);
+    return false;
+  } finally {
+    externalConfirmOpen = false;
+  }
+}
+
+// ---------- downloads ----------
+//
+// A file a site page downloads is saved only after the user confirms it,
+// in a confirmation of the app showing the site and the file's name (with a
+// warning for programs and scripts, downloads.js), then chooses where. Both
+// are the app's dialogs (withDialog: the overlay does not hide on blur
+// while they are open). Electron wants the file's path at once: the
+// download starts paused into downloadParts(), goes on once the user has
+// chosen, and the file moves there when complete. One confirmation at a
+// time, none while the overlay is hidden: the others are denied.
+const downloadParts = () => path.join(app.getPath('userData'), 'download-parts');
+let downloadConfirmOpen = false;
+
+async function askDownload(item, contents) {
+  if (downloadConfirmOpen || !win.isVisible()) {
+    log('download: denied (overlay hidden or confirmation already open)');
+    return null;
+  }
+  downloadConfirmOpen = true;
+  try {
+    const host = contents?.hostWebContents || contents;
+    const parent = (host && !host.isDestroyed() && BrowserWindow.fromWebContents(host)) || win;
+    const site = requestingHost(contents && !contents.isDestroyed() ? contents.getURL() : item.getURL());
+    const file = shownFileName(item.getFilename());
+    return await withDialog(async () => {
+      const { response } = await dialog.showMessageBox(parent, {
+        type: isRunnableFile(item.getFilename()) ? 'warning' : 'question',
+        buttons: [t('download.save'), t('download.cancel')],
+        defaultId: 1,
+        cancelId: 1,
+        noLink: true,
+        message: site ? t('download.message', { site, file }) : t('download.messageNoSite', { file }),
+        detail: t(isRunnableFile(item.getFilename()) ? 'download.detailRunnable' : 'download.detail'),
+      });
+      if (response !== 0) {
+        log('download: cancelled');
+        return null;
+      }
+      const { canceled, filePath } = await dialog.showSaveDialog(parent, {
+        defaultPath: path.join(app.getPath('downloads'), file),
+      });
+      if (canceled || !filePath) {
+        log('download: cancelled in the save dialog');
+        return null;
+      }
+      return filePath;
+    });
+  } catch (err) {
+    logError(`download: ERROR in the confirmation: ${err?.stack || err}`);
+    return null;
+  } finally {
+    downloadConfirmOpen = false;
+  }
+}
+
+async function moveFile(from, to) {
+  try {
+    await fs.promises.rename(from, to);
+  } catch (err) {
+    if (err.code !== 'EXDEV') throw err;
+    await fs.promises.copyFile(from, to);
+    await fs.promises.unlink(from);
+  }
+}
+
+function setupDownloads() {
+  fs.rmSync(downloadParts(), { recursive: true, force: true }); // left by a previous run
+  session.defaultSession.on('will-download', (_event, item, contents) => {
+    const part = path.join(downloadParts(), crypto.randomUUID());
+    fs.mkdirSync(downloadParts(), { recursive: true });
+    item.setSavePath(part);
+    item.pause();
+    let decided = false;
+    let target = null;
+    let state = null;
+    const settle = () => {
+      if (!decided || state === null) return;
+      if (target && state === 'completed') {
+        moveFile(part, target).then(
+          () => log('download: saved'),
+          (err) => logError(`download: ERROR saving the file (${err?.code || 'unknown'})`));
+        return;
+      }
+      fs.rm(part, { force: true }, () => {});
+      if (target) log(`download: failed (${state})`);
+    };
+    item.once('done', (_e, s) => { state = s; settle(); });
+    askDownload(item, contents).then((chosen) => {
+      decided = true;
+      target = chosen;
+      if (!chosen) item.cancel();
+      else if (item.isPaused()) item.resume();
+      settle();
+    });
+  });
+}
+
+function setupPermissions() {
+  const ses = session.defaultSession;
+  ses.setPermissionRequestHandler((contents, permission, callback, details) => {
+    const decision = permissionDecision(permission, details);
+    if (decision === 'ask') {
+      confirmExternalLink(contents, details).then(callback);
+      return;
+    }
+    if (decision === 'deny') log(`permission: ${permission} denied`);
+    callback(decision === 'allow');
+  });
+  ses.setPermissionCheckHandler((_contents, permission) => permissionGranted(permission));
+  ses.setDevicePermissionHandler(() => false);
+}
+
+// ---------- IPC ----------
+//
+// Only the overlay's own page may use the channels: the main frame of the
+// window's webContents, on index.html. The bridge (preload.js) exists only
+// there, but if the window ever showed another page, or a page got the
+// bridge some other way, that page must not reach the preferences, the
+// bookmarks or the cookies. A refused message is an error: it must never
+// happen. The window never navigates either (see 'overlay window').
+
+const OVERLAY_URL = pathToFileURL(path.join(__dirname, 'index.html')).href;
+
+function fromOverlay(event) {
+  const frame = event.senderFrame;
+  return !!win && !win.isDestroyed() && event.sender === win.webContents &&
+    !!frame && frame === event.sender.mainFrame && frame.url.split('#')[0] === OVERLAY_URL;
+}
+
+function refused(channel) {
+  logError(`ipc: ${channel} refused, not from the overlay page`);
+}
+
+// ipcMain.handle / ipcMain.on for the overlay page only.
+function handle(channel, listener) {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (!fromOverlay(event)) {
+      refused(channel);
+      throw new Error(`${channel}: refused`);
+    }
+    return listener(event, ...args);
+  });
+}
+function on(channel, listener) {
+  ipcMain.on(channel, (event, ...args) => {
+    if (!fromOverlay(event)) return refused(channel);
+    listener(event, ...args);
+  });
+}
+
+
+handle('state:load', () => ({
   lists: prefs.lists,
   pinnedList: prefs.pinnedList,
   presetsApplied: prefs.presetsApplied,
@@ -857,7 +1167,7 @@ ipcMain.handle('state:load', () => ({
   updates: UPDATES_ENABLED,    // false: no check for new versions, the option is hidden
   update: updateState(),       // newer version to tell about, or null
 }));
-ipcMain.handle('settings:set', (_e, key, value) => setSetting(key, value));
+handle('settings:set', (_e, key, value) => setSetting(key, value));
 // From the page (settings:set) or the tray menu (hideOnBlur).
 function setSetting(key, value) {
   if (!isValidSetting(key, value, isLanguageSetting)) return;
@@ -912,12 +1222,12 @@ const ABOUT_LINKS = {
   release: () => `${REPO_URL}/releases/tag/v${app.getVersion()}`,
   license: () => `${REPO_URL}/blob/main/LICENSE`,
 };
-ipcMain.handle('about:open', (_e, link) => {
+handle('about:open', (_e, link) => {
   if (!Object.hasOwn(ABOUT_LINKS, link)) return;
   log(`ui: about: ${link} link opened`);
   if (!TEST_DIR) shell.openExternal(ABOUT_LINKS[link]());
 });
-ipcMain.handle('about:copy', () => {
+handle('about:copy', () => {
   clipboard.writeText(aboutText());
   log('ui: about: information copied');
 });
@@ -954,7 +1264,7 @@ async function checkForUpdate() {
   if (!UPDATES_ENABLED || !prefs.settings.checkUpdates) return;
   lastUpdateCheck = Date.now();
   try {
-    const res = await net.fetch(RELEASES_API, {
+    const res = await ownFetch(RELEASES_API, {
       headers: { Accept: 'application/vnd.github+json' },
       signal: AbortSignal.timeout(15000),
     });
@@ -976,12 +1286,12 @@ function startUpdateChecks() {
   setInterval(() => { if (Date.now() - lastUpdateCheck >= UPDATE_INTERVAL) checkForUpdate(); }, 600000);
 }
 
-ipcMain.handle('update:open', () => {
+handle('update:open', () => {
   if (!availableUpdate) return;
   log(`ui: update ${availableUpdate.version} opened`);
   shell.openExternal(availableUpdate.url);
 });
-ipcMain.handle('update:dismiss', () => {
+handle('update:dismiss', () => {
   if (!availableUpdate) return;
   log(`ui: update ${availableUpdate.version} notice closed`);
   prefs.updateDismissed = availableUpdate.version;
@@ -990,13 +1300,13 @@ ipcMain.handle('update:dismiss', () => {
 });
 // Shows overlay.log in the file manager (created empty if missing), e.g. to send it.
 // User actions in the page (tabs, sites, lists...), see logAction in
-// index.html. Only with the verbose log.
-ipcMain.on('log:action', (_e, msg) => {
+// index.js. Only with the verbose log.
+on('log:action', (_e, msg) => {
   if (typeof msg === 'string' && msg) log(`ui: ${msg.slice(0, 300)}`);
 });
 // Empties overlay.log. The next line writes the session line and the
 // settings again (see writeLog), so the log never starts without them.
-ipcMain.handle('log:clear', () => {
+handle('log:clear', () => {
   try {
     fs.writeFileSync(logFile(), '');
   } catch (err) {
@@ -1007,17 +1317,17 @@ ipcMain.handle('log:clear', () => {
   log('ui: log emptied');
   return true;
 });
-ipcMain.handle('log:show', () => {
+handle('log:show', () => {
   try { fs.appendFileSync(logFile(), ''); } catch { /* shown anyway */ }
   shell.showItemInFolder(logFile());
 });
 // Removes the cookies of a domain (the host of the active page without
-// "www.", see cookieDomain in index.html) from the session shared by all the
+// "www.", see cookieDomain in index.js) from the session shared by all the
 // site pages and their popups: those of the domain, of its subdomains and
 // of its parent domains (sent to the page as well, e.g. ".example.com" for
 // "wiki.example.com"). Returns how many were removed.
 const DOMAIN_RE = /^(?=.{1,253}$)[a-z0-9-]+(\.[a-z0-9-]+)*$|^\[[0-9a-f:.]+\]$/i;
-ipcMain.handle('cookies:clear', async (_e, domain) => {
+handle('cookies:clear', async (_e, domain) => {
   if (typeof domain !== 'string' || !DOMAIN_RE.test(domain)) return 0;
   domain = domain.toLowerCase();
   const related = (d) => d === domain || d.endsWith(`.${domain}`) || domain.endsWith(`.${d}`);
@@ -1036,7 +1346,7 @@ ipcMain.handle('cookies:clear', async (_e, domain) => {
   }
   return removed;
 });
-ipcMain.handle('memory:get', () => {
+handle('memory:get', () => {
   const metrics = app.getAppMetrics();
   const { kind, bytes } = platform.memoryUsage(metrics);
   const contents = new Map();   // pid -> webContents ids
@@ -1069,13 +1379,13 @@ function memoryForLog() {
     return `not measurable (${err})`;
   }
 }
-// Pages loaded and closed (see logMemory in index.html), with the memory
+// Pages loaded and closed (see logMemory in index.js), with the memory
 // after the change. Only with the verbose log: measuring has a cost.
-ipcMain.on('log:memory', (_e, msg) => {
+on('log:memory', (_e, msg) => {
   if (verboseLog() && typeof msg === 'string' && msg) log(`memory: ${msg.slice(0, 300)}; ${memoryForLog()}`);
 });
 // Changes the language and returns the new messages for the page.
-ipcMain.handle('language:set', (_e, language) => {
+handle('language:set', (_e, language) => {
   if (!isLanguageSetting(language)) return i18nState();
   log(`ui: setting language=${JSON.stringify(language)}`);
   prefs.settings.language = language;
@@ -1083,23 +1393,23 @@ ipcMain.handle('language:set', (_e, language) => {
   updateTray();
   return i18nState();
 });
-ipcMain.handle('lists:save', (_e, lists) => {
+handle('lists:save', (_e, lists) => {
   if (!Array.isArray(lists)) return;
   prefs.lists = lists;
   savePrefs();
 });
-ipcMain.handle('lists:pin', (_e, id) => {
+handle('lists:pin', (_e, id) => {
   prefs.pinnedList = typeof id === 'string' ? id : null;
   savePrefs();
 });
-ipcMain.handle('presets:find', (_e, exe) => (typeof exe === 'string' && exe ? findPreset(exe.toLowerCase()) : null));
-ipcMain.handle('presets:applied', (_e, exe) => {
+handle('presets:find', (_e, exe) => (typeof exe === 'string' && exe ? findPreset(exe.toLowerCase()) : null));
+handle('presets:applied', (_e, exe) => {
   if (typeof exe !== 'string' || !exe || prefs.presetsApplied.includes(exe)) return;
   prefs.presetsApplied.push(exe);
   savePrefs();
 });
-ipcMain.handle('site:title', (_e, url) => fetchTitle(url));
-ipcMain.handle('site:icon', (_e, url) => fetchIcon(url));
+handle('site:title', (_e, url) => fetchTitle(url));
+handle('site:icon', (_e, url) => fetchIcon(url));
 
 // ---------- bookmark import ----------
 //
@@ -1124,7 +1434,7 @@ function bookmarkStores() {
   }
   return platform.bookmarkStores();
 }
-ipcMain.handle('bookmarks:sources', () => {
+handle('bookmarks:sources', () => {
   let denied = [];
   try {
     ({ sources: bookmarkSources, denied } = bookmarks.listSources(bookmarkStores()));
@@ -1141,7 +1451,7 @@ ipcMain.handle('bookmarks:sources', () => {
     last: bookmarkSources.find((s) => s.file === prefs.bookmarkSource)?.id ?? null,
   };
 });
-ipcMain.handle('bookmarks:read', (_e, id) => {
+handle('bookmarks:read', (_e, id) => {
   const source = bookmarkSources.find((s) => s.id === id);
   if (!source) return { error: true };
   if (prefs.bookmarkSource !== source.file) {
@@ -1158,22 +1468,23 @@ ipcMain.handle('bookmarks:read', (_e, id) => {
   }
 });
 
-// While a file dialog is open the overlay has no focus, but must not hide
+// While a dialog of the system is open (file dialogs, confirmation of a
+// link to another application) the overlay has no focus, but must not hide
 // (see hideOnBlur); when it closes the overlay takes the focus back.
-let fileDialogOpen = false;
+let dialogOpen = false;
 
-async function withFileDialog(show) {
-  fileDialogOpen = true;
+async function withDialog(show) {
+  dialogOpen = true;
   try {
     return await show();
   } finally {
-    fileDialogOpen = false;
+    dialogOpen = false;
     if (win.isVisible()) win.focus();
   }
 }
 
-ipcMain.handle('bookmarks:file', async () => {
-  const result = await withFileDialog(() => dialog.showOpenDialog(win, {
+handle('bookmarks:file', async () => {
+  const result = await withDialog(() => dialog.showOpenDialog(win, {
     properties: ['openFile'],
     filters: [
       { name: t('bookmarks.fileFilter'), extensions: ['html', 'htm'] },
@@ -1198,12 +1509,12 @@ ipcMain.handle('bookmarks:file', async () => {
 // Export: the folders chosen by the page ([{ title, sites: [{ title, url }] }])
 // saved as an HTML bookmark file where the user chooses. Returns null if
 // the save dialog is cancelled.
-ipcMain.handle('bookmarks:export', async (_e, folders) => {
+handle('bookmarks:export', async (_e, folders) => {
   const html = bookmarks.toHtml(folders);
   if (!html) return { error: true };
   const d = new Date();
   const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  const result = await withFileDialog(() => dialog.showSaveDialog(win, {
+  const result = await withDialog(() => dialog.showSaveDialog(win, {
     defaultPath: path.join(app.getPath('documents'), `overlay-browser-bookmarks-${date}.html`),
     filters: [{ name: t('bookmarks.fileFilter'), extensions: ['html'] }],
   }));
@@ -1218,15 +1529,39 @@ ipcMain.handle('bookmarks:export', async (_e, folders) => {
     return { error: true };
   }
 });
-ipcMain.handle('shortcut:set', (_e, accelerator) => setShortcut(String(accelerator)));
+handle('shortcut:set', (_e, accelerator) => setShortcut(String(accelerator)));
 // While the user records a new combination, the current one must be
 // suspended, otherwise pressing it would hide the window instead of capturing it.
-ipcMain.handle('shortcut:suspend', (_e, suspended) => {
+handle('shortcut:suspend', (_e, suspended) => {
   log(`ui: shortcut recording ${suspended ? 'started' : 'cancelled'}`);
   hookSuspended = !!suspended;
   globalShortcut.unregisterAll();
   if (!suspended && shortcut) tryRegister(shortcut);
 });
+
+// ---------- overlay window ----------
+//
+// The overlay's page has the bridge (preload.js) to the main process: the
+// window must never show anything else. It never navigates (a link or a
+// file dropped on it, a form, a script changing location: index.html is
+// loaded by loadFile, which is not a navigation of the page, and its "#"
+// links stay in the page) and opens no windows. The site pages are
+// <webview>s, with their own webContents, not affected.
+function protectOverlayWindow() {
+  // A page that does not load leaves an empty overlay: logged as an error,
+  // with the reason only.
+  win.webContents.on('did-fail-load', (_e, code, description, _url, isMainFrame) => {
+    if (isMainFrame) logError(`overlay page: failed to load (${description || code})`);
+  });
+  win.webContents.on('will-navigate', (event) => {
+    event.preventDefault();
+    logError('overlay page: navigation blocked');
+  });
+  win.webContents.setWindowOpenHandler(() => {
+    logError('overlay page: new window blocked');
+    return { action: 'deny' };
+  });
+}
 
 // ---------- startup ----------
 
@@ -1242,6 +1577,8 @@ if (!app.requestSingleInstanceLock()) {
 function start() {
   prefs = loadPrefs();
   setupClientHints();
+  setupPermissions();
+  setupDownloads();
   log('verbose log on');   // with the verbose log, the session line is written at startup
 
   win = new BrowserWindow({
@@ -1259,6 +1596,7 @@ function start() {
     },
   });
   win.setAlwaysOnTop(true, ...platform.topLevel);
+  protectOverlayWindow();
   win.loadFile('index.html');
   win.on('blur', () => onOverlayBlur(win));
   trackBounds(win);

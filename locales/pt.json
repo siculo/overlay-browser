@@ -216,5 +216,18 @@
   "shortcut.press": "Pressione a nova combinação (Esc para cancelar).",
   "shortcut.updated": "Atalho atualizado.",
   "shortcut.needModifier": "Use uma tecla de função (F1–F24) ou uma combinação com Ctrl, Alt, Shift ou {meta}.",
-  "shortcut.error": "Não é possível usar {accelerator}: combinação inválida ou já em uso."
+  "shortcut.error": "Não é possível usar {accelerator}: combinação inválida ou já em uso.",
+
+  "external.message": "“{site}” quer abrir um link “{scheme}:” com outro aplicativo",
+  "external.messageNoSite": "Uma página quer abrir um link “{scheme}:” com outro aplicativo",
+  "external.detail": "Abra-o somente se você confia no site e esperava por isso: o link inicia um programa no seu computador.",
+  "external.open": "Abrir",
+  "external.cancel": "Cancelar",
+  "popup.notSecure": "Não seguro",
+  "download.save": "Salvar…",
+  "download.cancel": "Cancelar",
+  "download.message": "“{site}” quer baixar “{file}”",
+  "download.messageNoSite": "Uma página quer baixar “{file}”",
+  "download.detail": "Salve apenas se você esperava por ele. Depois você escolhe onde.",
+  "download.detailRunnable": "Este tipo de arquivo pode iniciar um programa no seu computador: salve apenas se confiar neste site e esperava por ele."
 }

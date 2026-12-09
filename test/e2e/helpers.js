@@ -35,6 +35,10 @@ async function launch({ prefs, prefsText, dir, foregroundApp = null, show = true
   // (a broken script often leaves the page apparently working).
   const pageErrors = [];
   page.on('pageerror', (err) => pageErrors.push(String(err)));
+  // So do the violations of the page's Content-Security-Policy (index.html).
+  page.on('console', (msg) => {
+    if (msg.type() === 'error' && /Content Security Policy/i.test(msg.text())) pageErrors.push(msg.text());
+  });
   await page.waitForLoadState('domcontentloaded');
   const overlay = {
     app, page, dir, pageErrors,
@@ -87,7 +91,8 @@ async function launch({ prefs, prefsText, dir, foregroundApp = null, show = true
 // Local web server: GET /<name> returns a page titled <name>, with links
 // and scripts given by the query: ?blank=/<other> adds a target=_blank
 // link (#blank), ?open=/<other> a button that calls window.open (#open),
-// ?delay=<ms> answers that late. /icon.png is a favicon.
+// ?delay=<ms> answers that late, ?download=<file> sends a file to save
+// ("content of <file>"). /icon.png is a favicon.
 const ICON = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64');
 
@@ -108,6 +113,15 @@ async function startServer() {
   });
   function handle(url, res) {
     const name = decodeURIComponent(url.pathname.slice(1)) || 'index';
+    const download = url.searchParams.get('download');
+    if (download) {
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Disposition': `attachment; filename="${download}"`,
+      });
+      res.end(`content of ${download}`);
+      return;
+    }
     const blank = url.searchParams.get('blank');
     const open = url.searchParams.get('open');
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });

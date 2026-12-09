@@ -41,6 +41,10 @@ jobs:
           # macOS: ad-hoc signature from package.json, no certificate lookup
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
+      # The fuses written in the package are those of package.json.
+      - name: Check the Electron fuses
+        run: npm run check:fuses
+
       - uses: actions/upload-artifact@v7
         with:
           name: packages-${{ runner.os }}

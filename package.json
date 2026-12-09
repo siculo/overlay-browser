@@ -14,15 +14,17 @@
     "dist:installer": "electron-builder --win nsis",
     "dist:store": "electron-builder --win appx",
     "dist:linux": "electron-builder --linux",
-    "dist:mac": "electron-builder --mac"
+    "dist:mac": "electron-builder --mac",
+    "check:fuses": "node test/check-fuses.js"
   },
   "keywords": [],
   "author": "Fabrizio Di Giuseppe",
   "license": "Apache-2.0",
   "type": "commonjs",
   "devDependencies": {
+    "@electron/fuses": "^1.8.0",
     "@playwright/test": "^1.65.1",
-    "electron": "^45.3.1",
+    "electron": "^45.6.2",
     "electron-builder": "^26.18.0"
   },
   "build": {
@@ -43,13 +45,24 @@
       "versions.js",
       "accelerator.js",
       "context-menu.js",
+      "permissions.js",
+      "data-dir.js",
+      "downloads.js",
       "platform/**/*",
       "index.html",
+      "index.js",
+      "index.css",
       "locales/**/*",
       "lists/**/*.json",
       "assets/**/*",
       "package.json"
     ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableCookieEncryption": true
+    },
     "win": {
       "target": [
         "nsis",
@@ -118,5 +131,8 @@
     "electron-winstaller@5.4.0": true,
     "uiohook-napi@1.5.5": true,
     "koffi@3.3.8": true
+  },
+  "overrides": {
+    "tar": "^8.1.5"
   }
 }

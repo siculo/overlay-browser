@@ -1,0 +1,326 @@
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+/* --strip: top bar behind the tabs; --sheet: everything below it (navigation
+   bar and page), same color as the active tab, which looks attached to it.
+   --accent: accent color chosen in the settings (set by the script, see
+   ACCENT_COLORS; amber until then); --accent-text: lighter, for text on the
+   dark background; --on-accent: text on an accent background. */
+:root { --strip: #0b0b0b; --sheet: #181818; --accent: #f0a030; --accent-text: #f5b750; --on-accent: #111;
+        --accent-soft: color-mix(in srgb, var(--accent) 15%, transparent);
+        --accent-soft-hover: color-mix(in srgb, var(--accent) 25%, transparent); }
+body { margin: 0; display: flex; flex-direction: column; height: 100vh; background: var(--sheet); color: #eee; font-family: system-ui, sans-serif; }
+/* Translucency applied by the page (platforms whose window cannot be
+   translucent by itself, see 'state:load'). The opacity goes on body: the
+   body background would otherwise be painted on the page canvas, which
+   opacity does not affect. A background of its own on html (transparent,
+   but not "none") keeps the body background on body. */
+html.css-opacity { background-image: linear-gradient(transparent, transparent); }
+html.css-opacity body { opacity: var(--window-opacity); }
+button { font: inherit; color: #eee; background: #2a2a2a; border: 1px solid #3a3a3a; border-radius: 4px; padding: 3px 10px; cursor: pointer; white-space: nowrap; }
+button:hover { background: #363636; }
+button.active { background: #4a4a4a; font-weight: bold; }
+input, select { font: inherit; color: #eee; background: #1c1c1c; border: 1px solid #3a3a3a; border-radius: 4px; padding: 5px 8px; }
+input:focus, select:focus { outline: none; border-color: var(--accent); }
+input[type=checkbox], input[type=range] { accent-color: var(--accent); }
+/* Confirmation buttons (OK of the dialogs, add, save) */
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 500; }
+button.primary:hover { background: var(--accent-text); border-color: var(--accent-text); }
+
+/* Top bar: fixed Home, then the tabs, scrollable with the arrows */
+/* The tabs (and the active Home/Settings) touch the bottom edge of the bar,
+   the other buttons are centered on the tabs' height. */
+#bar { display: flex; align-items: flex-end; gap: 4px; padding: 6px 6px 0; background: var(--strip); -webkit-app-region: drag; }
+#bar button { -webkit-app-region: no-drag; }
+/* Flat buttons in the bar: background only on hover */
+#bar > button, #tabs-wrap > button { height: 26px; margin-bottom: 3px; background: none; border: none; color: #bbb; }
+#bar > button:hover:not(:disabled), #tabs-wrap > button:hover:not(:disabled) { background: #222; color: #fff; }
+#bar > button:disabled:hover, #tabs-wrap > button:disabled:hover { background: none; }
+/* #tabs does not grow beyond its content, so the "+" sits right after the last tab */
+#tabs { flex: 0 1 auto; min-width: 0; display: flex; align-items: flex-end; overflow-x: hidden; scroll-behavior: smooth; -webkit-app-region: no-drag; }
+/* Only the visible scroll container defines a no-drag rectangle.
+   Descendants must not inherit it: Electron does not clip their app
+   regions to the scroll viewport, so offscreen tabs would block dragging
+   elsewhere on the bar. The initial value emits no region; clicks and
+   tab reordering stay inside the container's no-drag rectangle. */
+#tabs * { -webkit-app-region: initial; }
+/* Reserve at least 48 px after the "+" for dragging, even with overflow.
+   The rest of the unused width also belongs to the draggable bar. */
+#tabs-wrap { flex: 1; min-width: 0; display: flex; align-items: flex-end; gap: 4px; padding-right: 48px; }
+/* Scroll arrows and "+": Material Icons "chevron_left", "chevron_right"
+   and "add" (Apache 2.0) */
+#tabs-wrap > button { display: flex; align-items: center; justify-content: center; }
+#tabs-wrap > button .icon { flex: none; width: 18px; height: 18px; fill: currentColor; }
+.arrow { padding: 3px 4px; }
+#add-tab { padding: 3px 6px; }
+
+/* Tab: label with ellipsis + close button, shaped like a tab whose active
+   one is attached to the sheet below. Thin separators between inactive
+   tabs, hidden next to the active and the hovered one.
+   Width: the same for all tabs, whatever their name (300 px); when the bar
+   has no more room they all shrink, down to the width of the favicon and
+   the × (64 px: padding 12 + 16 + gaps 2 × 6 + 18 + 6); beyond that the
+   scroll arrows appear (updateArrows). The 300 px is a width, not a
+   flex-basis: #tabs takes the width of its content, and Chromium computes
+   it from the tabs' max-content widths, which with a flex-basis would be
+   those of their names (all tabs narrowing while a page's title is
+   shorter, e.g. Google Drive while loading). */
+.tab { position: relative; flex: 0 1 auto; width: 300px; min-width: 64px; display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 6px 0 12px; color: #999; border-radius: 8px 8px 0 0; cursor: pointer; user-select: none; }
+.tab:not(:first-child)::before { content: ''; position: absolute; left: 0; top: 9px; bottom: 9px; width: 1px; background: #333; }
+.tab.active::before, .tab:hover::before, .tab.active + .tab::before, .tab:hover + .tab::before { display: none; }
+.tab:hover { background: #161616; color: #ddd; }
+.tab.active { background: var(--sheet); color: #fff; box-shadow: inset 0 2px 0 var(--accent); }
+/* The tab whose address is the page shown in another tab (see pageMatch) */
+.tab.match, .tab.match:hover { background: var(--accent-soft); color: var(--accent-text); }
+.tab.match::before, .tab.match + .tab::before { display: none; }
+/* color-scheme: the bar is dark whatever the system theme; the SVG
+   favicons that adapt to it (prefers-color-scheme, e.g. a black icon
+   inverted in dark mode, starcitizen.tools) must use their dark version. */
+.tab .favicon { flex: none; width: 16px; height: 16px; object-fit: contain; pointer-events: none; color-scheme: dark; }
+.tab .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The ×: always on the active tab, on the others only on hover
+   (Material Icons "close", Apache 2.0) */
+.tab .close { flex: none; display: flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 4px; color: #aaa; visibility: hidden; }
+.tab .close .icon { width: 14px; height: 14px; fill: currentColor; }
+.tab.active .close, .tab:hover .close { visibility: visible; }
+.tab .close:hover { background: #3a3a3a; color: #fff; }
+
+/* Drag to reorder (tabs and site rows, see makeSortable) */
+body.dragging, body.dragging * { cursor: grabbing !important; user-select: none; }
+body.dragging webview { pointer-events: none; }
+.tab.dragging { z-index: 1; }
+.tab.dragging:not(.active) { background: #222; color: #ddd; }
+.tab.dragging::before, .tab.dragging + .tab::before { display: none; }
+
+/* Fixed tabs (Home, Browse, Settings): text in the accent color, to tell
+   them from the sites' tabs; when active, attached to the sheet like a
+   tab. Icon and name, or the icon only (settings.fixedTabs = 'icons',
+   class on body; the name is then in the tooltip). */
+#bar > .fixed { display: flex; align-items: center; gap: 6px; padding: 0 12px; border-radius: 6px; color: var(--accent-text); font-weight: 500; }
+#bar > .fixed:hover { background: #222; color: var(--accent-text); }
+#bar > .fixed.active { height: 32px; margin-bottom: 0; border-radius: 8px 8px 0 0; background: var(--sheet); box-shadow: inset 0 2px 0 var(--accent); }
+/* Icons: Material Icons "home", "language" and "settings" (Apache 2.0) */
+.fixed .icon { flex: none; width: 16px; height: 16px; fill: currentColor; }
+body.fixed-icons #bar > .fixed { padding: 0 9px; }
+body.fixed-icons .fixed .label { display: none; }
+
+/* Dialogs: confirmations and address input (#dialog), adding sites from
+   an address or from bookmarks (#add-dialog) */
+.modal { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.55); -webkit-app-region: no-drag; }
+.modal .box { width: min(440px, calc(100vw - 32px)); padding: 18px; background: #1c1c1c; border: 1px solid #444; border-radius: 8px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5); }
+#dialog-msg, .dialog-msg { display: block; margin-bottom: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+#dialog-input { width: 100%; }
+.modal .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+#dialog-ok.danger { background: #7a2a2a; border-color: #944; color: #eee; }
+#dialog-ok.danger:hover { background: #8e3333; border-color: #944; }
+/* Adding sites: tabs Address / Bookmarks; the Bookmarks one is wider */
+#add-dialog.wide .box, #export-dialog .box { width: min(640px, calc(100vw - 32px)); }
+.dialog-tabs { display: flex; gap: 4px; margin: -6px 0 14px; border-bottom: 1px solid #333; }
+.dialog-tabs button { background: none; border: none; border-radius: 4px 4px 0 0; padding: 5px 12px; color: #999; }
+.dialog-tabs button:hover { background: #262626; color: #ddd; }
+.dialog-tabs button[aria-selected=true] { color: #fff; box-shadow: inset 0 -2px 0 var(--accent); }
+#add-input, #bm-search { width: 100%; }
+.bm-source { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+#bm-source { flex: 1; min-width: 0; }
+/* Instead of the select where there are no browsers to choose (macOS) */
+#bm-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#bm-file-name.none { color: #888; }
+/* Browsers whose data the system does not let the app read */
+.bm-denied { margin-bottom: 8px; padding: 6px 9px; font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; color: #db8; background: #2a2416; border: 1px solid #4a3f22; border-radius: 4px; }
+/* Bookmark tree: one row per folder or bookmark, indented by depth */
+.bm-tree { margin-top: 8px; height: min(360px, calc(100vh - 300px)); min-height: 90px; overflow-y: auto; padding: 4px 0; background: #161616; border: 1px solid #333; border-radius: 4px; }
+.bm-row { display: flex; align-items: center; gap: 6px; padding: 3px 8px 3px calc(8px + var(--depth) * 18px); cursor: pointer; user-select: none; }
+.bm-row:hover { background: #222; }
+.bm-row .twisty { flex: none; width: 1em; color: #888; text-align: center; }
+.bm-row input { flex: none; margin: 0; cursor: inherit; }
+.bm-row .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.bm-row.folder .title { font-weight: 500; }
+.bm-row .url, .bm-row .count { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: #888; }
+.bm-row .count { color: #777; }
+.bm-row.disabled { cursor: default; color: #777; }
+.bm-row.disabled:hover { background: none; }
+.bm-row .tag { flex: none; font-size: 11px; color: #999; }
+.bm-status { padding: 12px; color: #999; }
+/* List the bookmarks are added to, left of the buttons */
+#add-target { flex: 1; min-width: 0; align-self: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: #999; }
+.bm-status.err { color: #f77; }
+/* Import from the Home: list the bookmarks are added to, left of the buttons */
+#add-list-pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 13px; color: #999; }
+#add-list { flex: 0 1 auto; min-width: 0; font-size: 13px; padding: 3px 6px; }
+/* "All bookmarks" checkbox above the tree (import and export) */
+.bm-all { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding: 0 9px; cursor: pointer; user-select: none; }
+.bm-all input { margin: 0; cursor: inherit; }
+#ex-search { width: 100%; }
+
+/* Navigation bar of the active site, below the tabs */
+#nav { display: flex; align-items: center; gap: 4px; padding: 6px; -webkit-app-region: drag; }
+#nav button { -webkit-app-region: no-drag; min-width: 32px; }
+/* Icons of the navigation buttons: Material Icons "keyboard_tab"
+   (mirrored), "arrow_back", "arrow_forward", "refresh", "push_pin" and
+   "more_horiz" (Apache 2.0) */
+#nav button .icon { flex: none; width: 16px; height: 16px; fill: currentColor; }
+#nav-site, #nav-back, #nav-forward, #nav-reload, #nav-pin, #nav-more { display: flex; align-items: center; justify-content: center; align-self: stretch; }
+button:disabled { opacity: 0.4; cursor: default; }
+button:disabled:hover { background: #2a2a2a; }
+/* Address field of the free browsing tab */
+#nav-url { flex: 1; min-width: 0; -webkit-app-region: no-drag; }
+/* In the sites' tabs: the address only, selectable but not editable,
+   without border and background */
+#nav-url.invalid, #opt-browse-start.invalid, #opt-search-custom.invalid { border-color: #c55; }
+#nav-pin { -webkit-app-region: no-drag; display: flex; align-items: center; gap: 6px; }
+/* Menu of the "..." button, right of the address: further operations on the page */
+#nav { position: relative; }
+#nav-menu { position: absolute; top: calc(100% - 2px); right: 6px; z-index: 50; min-width: 200px; max-width: calc(100vw - 32px); padding: 4px; background: #1c1c1c; border: 1px solid #444; border-radius: 6px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5); -webkit-app-region: no-drag; }
+#nav-menu button { display: block; width: 100%; text-align: left; background: none; border: none; padding: 6px 10px; overflow: hidden; text-overflow: ellipsis; }
+#nav-menu button:hover:not(:disabled) { background: #2a2a2a; }
+#nav-menu button:disabled:hover { background: none; }
+#nav-zoom:not([hidden]) { display: grid; grid-template-columns: 34px 1fr 34px; align-items: center; gap: 4px; padding: 0 2px 4px; margin-bottom: 4px; border-bottom: 1px solid #444; }
+#nav-zoom button { text-align: center; padding: 6px 4px; }
+#nav-zoom-reset { font-variant-numeric: tabular-nums; }
+
+/* New version available: strip below the navigation bar (below the tabs
+   where there is no navigation bar), on every tab until closed */
+#update { flex: none; display: flex; align-items: center; gap: 10px; padding: 5px 6px 5px 12px; font-size: 13px; color: #ddd; background: var(--accent-soft); border-top: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+#update .icon { flex: none; width: 16px; height: 16px; fill: var(--accent-text); }
+#update-msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#update button { font-size: 13px; padding: 2px 10px; }
+#update-close { display: flex; align-items: center; justify-content: center; padding: 2px 4px !important; background: none; border: none; color: #aaa; }
+#update-close:hover { background: #3a3a3a; color: #fff; }
+#update-close .icon { fill: currentColor; }
+
+/* Free browsing tab with no page open */
+#browse-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; color: #888; text-align: center; }
+#browse-empty p { margin: 0; }
+#browse-suggest { color: var(--accent-text); text-decoration: none; }
+#browse-suggest:hover { text-decoration: underline; }
+#opt-search-custom { flex: 1; min-width: 0; max-width: 420px; }
+/* Field with a button that empties it, inside on the right (shown when
+   the field is not empty); icon: Material Icons "close" (Apache 2.0) */
+.clearable { position: relative; flex: 1; min-width: 0; max-width: 420px; display: flex; }
+.clearable input { flex: 1; min-width: 0; padding-right: 28px; }
+.clearable .clear { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); display: flex; align-items: center; justify-content: center; padding: 2px; background: none; border: none; color: #888; }
+.clearable .clear:hover { background: #2a2a2a; color: #fff; }
+.clearable .clear .icon { width: 16px; height: 16px; fill: currentColor; }
+
+/* Home */
+#home, .page { flex: 1; overflow-y: auto; padding: 24px; }
+.page h1 { margin: 0 0 16px; font-weight: 500; font-size: 22px; }
+.page h2 { margin: 40px 0 14px; font-weight: 500; font-size: 16px; color: #bbb; text-transform: uppercase; letter-spacing: 0.04em; }
+.page h1 + h2 { margin-top: 8px; }
+/* Head of the Home: logo and app name, below it the version, the newer
+   version if any; at its right end the About button */
+#home-info { display: flex; align-items: center; gap: 14px; max-width: 720px; margin-bottom: 48px; padding-bottom: 20px; border-bottom: 1px solid #333; }
+#app-logo { flex: none; height: 44px; }
+/* name and version 3 px above the logo's center, to line up with it */
+#home-info > div { position: relative; top: -3px; }
+#app-name { font-size: 28px; font-weight: 500; line-height: 1.2; }
+#app-meta { margin-top: 2px; font-size: 13px; color: #999; }
+#app-version { font-variant-numeric: tabular-nums; user-select: text; }
+#app-update-link, #about-dialog a { color: var(--accent-text); text-decoration: none; }
+#app-update-link:hover, #about-dialog a:hover { text-decoration: underline; }
+#app-update-link, #about-update-link { font-weight: 500; }
+/* About button, at the right end of the head: Material Icons "info_outline"
+   (Apache 2.0); flat, background only on hover */
+#about-btn { margin-left: auto; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; background: none; border: none; color: #999; }
+#about-btn:hover { background: #2a2a2a; color: #eee; }
+#about-btn .icon { width: 20px; height: 20px; fill: currentColor; }
+/* About dialog */
+#about-head { display: flex; align-items: center; gap: 12px; }
+#about-head img { flex: none; height: 36px; }
+#about-name { font-size: 20px; font-weight: 500; line-height: 1.2; }
+#about-meta { font-size: 13px; color: #999; }
+#about-version { font-variant-numeric: tabular-nums; user-select: text; }
+#about-desc { margin: 14px 0; line-height: 1.4; }
+#about-system { font-size: 12px; color: #999; line-height: 1.5; white-space: pre-line; user-select: text; }
+#about-links { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 14px 0 10px; }
+#about-legal { font-size: 12px; color: #999; }
+.setting.check { align-items: flex-start; cursor: pointer; max-width: 720px; }
+.setting.check input { margin: 3px 0 0; width: 16px; height: 16px; cursor: pointer; }
+.setting .desc { display: block; font-size: 13px; color: #999; margin-top: 2px; }
+#show-log-setting { margin-top: 14px; }
+/* Content of the Home (notices and lists) and of the Settings, at most
+   720px wide, centered in the page */
+#home > *, #settings > * { margin-inline: auto; }
+#settings > * { max-width: 720px; }
+/* Site lists: the current one first, then the others (collapsed) */
+#lists { display: flex; flex-direction: column; gap: 18px; max-width: 720px; margin-top: 8px; }
+/* More room between the boxes above the lists and the current list */
+#pinned:not([hidden]) ~ #lists, #preset:not([hidden]) ~ #lists { margin-top: 20px; }
+.list-head { display: flex; align-items: center; gap: 8px; padding-bottom: 6px; border-bottom: 1px solid #333; }
+.list-head.toggle { cursor: pointer; }
+.list-head.toggle:hover .name { text-decoration: underline; }
+.list-head .twisty { width: 1em; color: #888; }
+.list-head .name { font-size: 17px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.list:not(.current) .list-head .name { color: #ccc; }
+.list.current { margin-bottom: 22px; }
+#lists .lists-title { margin: 0 0 -8px; font-weight: 500; font-size: 14px; color: #999; text-transform: uppercase; letter-spacing: 0.04em; }
+.list-head .detail { flex: 1; font-size: 12px; color: #888; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.badge { flex: none; font-size: 11px; padding: 1px 7px; border-radius: 8px; background: var(--accent-soft); color: var(--accent-text); }
+.badge.new { background: #2e2e2e; color: #aaa; }
+.list-body { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.list-body .empty { color: #999; }
+.site .info.static { cursor: default; }
+.site .info.static:hover .title { text-decoration: none; }
+.site { position: relative; display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: #1c1c1c; border: 1px solid #333; border-radius: 6px; }
+.site.dragging { z-index: 1; border-color: #555; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5); }
+.site .info { flex: 1; min-width: 0; cursor: pointer; }
+.site .info:hover .title { text-decoration: underline; }
+.site .title { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.site .url { font-size: 12px; color: #999; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.site input { flex: 1; min-width: 0; }
+.add { display: flex; gap: 8px; margin-top: 4px; }
+.add input { flex: 1; }
+.error { color: #f77; font-size: 13px; min-height: 1em; }
+.error:empty { display: none; }
+#home h2 { margin: 28px 0 12px; font-weight: 500; font-size: 18px; }
+/* Home: bookmark import and export, after the lists */
+#home-bookmarks { max-width: 720px; margin-top: 36px; padding-top: 14px; border-top: 1px solid #333; }
+#home-bookmarks h2 { margin: 0 0 4px; font-size: 14px; color: #999; text-transform: uppercase; letter-spacing: 0.04em; }
+#home-bookmarks .desc { margin-bottom: 10px; font-size: 13px; color: #999; }
+#home-bookmarks .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Boxes above the lists: list chosen by hand, predefined list offered */
+.notice { display: flex; align-items: center; gap: 8px; max-width: 720px; margin: 0 0 8px; padding: 6px 10px; font-size: 13px; color: #bbb; background: #1c1c1c; border: 1px solid #333; border-left: 3px solid var(--accent); border-radius: 4px; }
+.notice .name { color: #eee; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.notice .detail { color: #888; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.notice button { font-size: 13px; padding: 2px 8px; }
+#pinned-label { flex-shrink: 0; white-space: nowrap; }
+/* The application's list may be named after a long window title. */
+#pinned-restore { min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notice.offer { border-left-color: #6c6; }
+.notice.offer .detail { color: #ddd; white-space: normal; }
+.setting { display: flex; align-items: center; gap: 8px; }
+kbd { font: inherit; font-family: ui-monospace, monospace; padding: 3px 8px; border: 1px solid #555; border-radius: 4px; background: #1c1c1c; min-width: 3em; text-align: center; }
+kbd.capturing { border-color: var(--accent); color: var(--accent-text); }
+.hint { font-size: 13px; color: #999; margin-top: 6px; min-height: 1em; }
+.hint.err { color: #f77; }
+input[type=range] { width: 220px; padding: 0; border: none; background: none; }
+#opt-opacity-value { min-width: 3em; font-variant-numeric: tabular-nums; }
+#opacity-setting, #browse-start-setting, #search-setting, #fixed-tabs-setting, #check-updates-setting { margin-top: 14px; }
+/* Memory: total, then one row per process (pages, interface, GPU...) */
+#memory-head { margin-top: 18px; justify-content: space-between; }
+#memory-total { font-size: 16px; }
+#memory-close-all { font-size: 13px; padding: 2px 10px; }
+#opt-unload-value { min-width: 4em; font-variant-numeric: tabular-nums; }
+#memory-table { width: 100%; margin-top: 10px; border-collapse: collapse; table-layout: fixed; font-size: 13px; }
+#memory-table td { padding: 5px 0; border-bottom: 1px solid #2a2a2a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#memory-table td.size { width: 7em; text-align: right; font-variant-numeric: tabular-nums; color: #bbb; }
+/* Close button of the pages' rows */
+#memory-table td.action { width: 6.5em; padding: 3px 0 3px 10px; text-align: right; }
+#memory-table td.action button { font-size: 12px; padding: 1px 8px; }
+/* The app's own processes first, set apart from the pages */
+#memory-table tr.own-end td { border-bottom-color: #555; }
+#memory-table tr.own-end + tr td { padding-top: 12px; }
+/* Pages grouped by list: the list's row (total), then its pages indented */
+#memory-table tr.group td { padding-top: 10px; font-weight: 600; }
+#memory-table tr.group td.size { color: inherit; }
+#memory-table tr.toggle { cursor: pointer; }
+#memory-table tr.toggle:hover td:first-child { text-decoration: underline; }
+#memory-table .twisty { display: inline-block; width: 1.2em; color: #888; font-weight: normal; }
+#memory-table tr.in-group td:first-child { padding-left: 1.2em; color: #ccc; }
+/* Accent color: one round swatch per predefined color, the chosen one ringed */
+#accents { display: flex; flex-wrap: wrap; gap: 8px; }
+#accents button { width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 2px solid transparent; background: var(--swatch); box-shadow: inset 0 0 0 2px var(--sheet); }
+#accents button:hover { background: var(--swatch); border-color: #666; }
+#accents button[aria-checked=true] { border-color: #eee; }
+
+#views { flex: 1; display: flex; }
+#views webview { flex: 1; }

@@ -1,6 +1,6 @@
 // Options of the Settings page (prefs.settings): defaults and validation.
 // Used by main.js; the page has the names of the accents and search
-// engines with their colors and addresses (index.html).
+// engines with their colors and addresses (index.js, index.css).
 
 // Key -> default.
 const DEFAULT_SETTINGS = {
@@ -17,9 +17,9 @@ const DEFAULT_SETTINGS = {
   verboseLog: false,   // overlay.log: also what happens (shows, focus...), not only errors and crashes
 };
 const UNLOAD_RANGE = { min: 5, max: 60 };
-// Names of the search engines; their addresses are defined by the page (index.html).
+// Names of the search engines; their addresses are defined by the page (index.js).
 const SEARCH_ENGINES = ['google', 'bing', 'duckduckgo', 'brave', 'ecosia', 'startpage', 'custom'];
-// Names of the predefined accent colors; the colors themselves are defined by the page (index.html).
+// Names of the predefined accent colors; the colors themselves are defined by the page (index.js, index.css).
 const ACCENTS = ['amber', 'orange', 'red', 'pink', 'purple', 'blue', 'cyan', 'green'];
 // Below the minimum the window would be too hard to read.
 const OPACITY_RANGE = { min: 0.3, max: 1 };

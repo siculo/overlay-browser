@@ -1,0 +1,2376 @@
+const { normalizeUrl, samePage, sameHost, cookieDomain } = OverlayUrls;
+const $ = (id) => document.getElementById(id);
+const homeBtn = $('home-btn'), tabsEl = $('tabs'), leftBtn = $('left'), rightBtn = $('right');
+const home = $('home'), listsEl = $('lists'), views = $('views');
+const settingsBtn = $('settings-btn'), settingsPage = $('settings'), browseBtn = $('browse-btn');
+
+// ---------- site lists ----------
+//
+// Each list is { id, name, match, sites, activeTab }. `match` tells which
+// application it belongs to: { exe } (executable, lowercase and without
+// ".exe"), { title } (window title, when the executable is not known) or
+// null (no application detected: the general list, which always exists
+// and cannot be removed). `name` is the application's name, or the window
+// title when the list was created (null for the general list). `activeTab`
+// is the tab the list was left on: a site's id, HOME, SETTINGS or BROWSE.
+//
+// The current list, whose sites are the tabs, is the one chosen by hand
+// (pinnedId) if any, otherwise the one of the application the overlay was
+// opened over. A list is created only when its first site is added: until
+// then the application's list is a "new" one (id null) with no sites.
+
+let lists = [];
+let pinnedId = null;                           // list chosen by hand, kept until restored
+let context = { match: null, name: null };     // application the overlay was opened over
+const webviews = new Map();   // site id -> webview (one "tab" per site, created on first access, kept across lists)
+const SETTINGS = ':settings'; // value of `active` for the Settings page
+const HOME = ':home';         // a list's `activeTab` when it was left on the Home (`active` null)
+const BROWSE = ':browse';     // value of `active` for the free browsing tab (one for all lists)
+let active = null;            // id of the active site, null = Home, SETTINGS = Settings, BROWSE = free browsing
+// Whether a tab shows a page (webview): the sites and the free browsing tab.
+const isSite = (id) => id !== null && id !== SETTINGS;
+let editing = null;           // id of the site being edited on the Home page
+const expanded = new Set();   // ids of the other lists opened on the Home page
+const collapsed = new Set();  // keys (listKey) of the lists closed on the Home page while current
+let listError = null;         // { key, msg }: error shown under a list (invalid address)
+const drafts = new Map();     // input key -> text being typed, kept when the Home is rendered again
+let focusKey = null;          // input to focus after the next render
+
+function contextOf(app) {
+  const exe = app?.exe?.toLowerCase().replace(/\.exe$/, '');
+  if (exe) return { match: { exe }, name: app.name || app.title || app.exe };
+  if (app?.title) return { match: { title: app.title }, name: app.title };
+  return { match: null, name: null };
+}
+const sameMatch = (a, b) => (a?.exe ?? null) === (b?.exe ?? null) && (a?.title ?? null) === (b?.title ?? null);
+
+const listKey = (l) => l.id ?? 'new';
+const listName = (l) => l.name || l.match?.exe || l.match?.title || t('lists.general');
+const contextList = () => lists.find((l) => sameMatch(l.match, context.match)) ??
+  { id: null, name: context.name, match: context.match, sites: [], activeTab: null };
+const pinnedList = () => (pinnedId && lists.find((l) => l.id === pinnedId)) || null;
+const currentList = () => pinnedList() || contextList();
+const listOfSite = (id) => lists.find((l) => l.sites.some((s) => s.id === id));
+const findSite = (id) => listOfSite(id)?.sites.find((s) => s.id === id);
+
+// ---------- log of the user's actions ----------
+//
+// Written by main.js in overlay.log with the verbose log only. Nothing
+// about the browsing: never addresses or page titles; a list is named by
+// its application, a site by its position in its list.
+const logAction = (msg) => window.overlay.logAction(msg);
+// The same, followed by the memory used by the app after the event.
+const logMemory = (msg) => window.overlay.logMemory(msg);
+const listRef = (l) => (!l ? 'no list' : !l.match ? 'general list'
+  : l.match.exe ? `list of ${l.match.exe}` : 'list of a window');
+function siteRef(id) {
+  const l = listOfSite(id);
+  if (!l) return 'site';
+  return `site ${l.sites.findIndex((s) => s.id === id) + 1}/${l.sites.length} of ${listRef(l)}`;
+}
+const tabRef = (id) => (id === null ? 'Home' : id === SETTINGS ? 'Settings' : id === BROWSE ? 'Browse' : siteRef(id));
+const save = () => window.overlay.saveLists(lists);
+
+// Lists created before the application's name was detected are named
+// after the window title they were created from (e.g. IntelliJ's project):
+// they take the application's name, once known. The names of the
+// predefined lists are kept.
+function renameContextList(app) {
+  const l = contextList();
+  if (!l.id || !app?.name || l.name === app.name || presetsApplied.has(l.match?.exe)) return;
+  l.name = app.name;
+  save();
+}
+
+// Turns a new list into a real one (when its first site is added).
+function materialize(l) {
+  if (!l.id) {
+    l.id = crypto.randomUUID();
+    lists.push(l);
+  }
+  return l;
+}
+
+function setPinned(id) {
+  logAction(id ? `list chosen by hand: ${listRef(lists.find((l) => l.id === id))}` : 'list chosen by hand restored');
+  pinnedId = id;
+  window.overlay.pinList(id);
+}
+
+// ---------- utilities ----------
+
+const siteName = (site) => site.title || new URL(site.url).hostname;
+
+function showError(msg, l) { listError = msg ? { key: listKey(l), msg } : null; }
+
+// Fetches the title from the page; if that fails the host name is kept.
+async function resolveTitle(site) {
+  const url = site.url;
+  const title = await window.overlay.fetchTitle(url);
+  if (title && site.url === url && findSite(site.id)) {
+    site.title = title;
+    save();
+    render();
+  }
+}
+
+function el(tag, className, text) {
+  const e = document.createElement(tag);
+  if (className) e.className = className;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function button(text, onclick, type = 'button') {
+  const b = el('button', null, text);
+  b.type = type;
+  if (onclick) b.onclick = (e) => { e.stopPropagation(); onclick(e); };
+  return b;
+}
+
+// Input whose text survives the Home being rendered again (see renderHome).
+function draftInput(key, initial) {
+  const input = el('input');
+  input.dataset.key = key;
+  input.value = drafts.has(key) ? drafts.get(key) : initial;
+  input.oninput = () => drafts.set(key, input.value);
+  return input;
+}
+
+// ---------- tab / webview ----------
+
+// `id`: a site's id or BROWSE. `url`: the page to load if the webview is
+// created (default: the last page visited if its page was closed for
+// being unused, see unloadPage, otherwise the site's address, or the start
+// page for the free browsing tab). Returns null if there is nothing to load
+// (free browsing tab without a start page).
+function getWebview(id, url = lastUrls.get(id) ?? (id === BROWSE ? browseStart : findSite(id)?.url)) {
+  let wv = webviews.get(id);
+  if (!wv) {
+    if (!url) return null;
+    lastUrls.delete(id);
+    wv = document.createElement('webview');
+    // Windows opened by the site (logins, target=_blank): see 'site popups' in main.js.
+    wv.setAttribute('allowpopups', '');
+    wv.src = url;
+    wv.style.display = 'none';
+    // The site's name follows the title of its page, as a browser tab
+    // does (e.g. a document renamed in its editor), while the page is the
+    // site's own address (samePage); the pages reached from it do not
+    // rename it. Also for the sites that set the title via JavaScript,
+    // whose title could not be read from the address: the first one the
+    // page reports.
+    // The id is looked up at every event: a page of the free browsing tab
+    // or of a site becomes another site's when it is pinned (see pinPage).
+    const idOf = () => { for (const [k, v] of webviews) if (v === wv) return k; return null; };
+    // First load of the page: its process now exists and is counted.
+    const createdAt = Date.now();
+    wv.addEventListener('did-finish-load', () => {
+      if (webviews.get(idOf()) === wv) logMemory(`page loaded in ${Date.now() - createdAt} ms: ${tabRef(idOf())}`);
+    }, { once: true });
+    wv.addEventListener('page-title-updated', (e) => {
+      const s = findSite(idOf());
+      if (!s || !e.title || s.title === e.title) return;
+      let url = '';
+      try { url = wv.getURL(); } catch { /* not ready yet */ }
+      if (s.title && !samePage(url, s.url)) return;
+      s.title = e.title;
+      save();
+      render();
+    });
+    // The tab's icon: the page's favicon, with the same rule as the title
+    // (the site's own address; the first one reported if it has none
+    // yet). Downloaded by main.js and kept in the prefs as a data: URL
+    // (`icon`; `iconSrc`: its address), so the tab has it before its page
+    // loads and whatever the site's cross-origin headers (see fetchIcon in
+    // main.js). The last one seen is kept on the webview for pinPage.
+    wv.addEventListener('page-favicon-updated', (e) => {
+      const src = e.favicons?.find((f) => /^(https?|data):/i.test(f)) ?? null;
+      wv.dataset.favicon = src ?? '';
+      const s = findSite(idOf());
+      if (!s || !src || s.iconSrc === src) return;
+      let url = '';
+      try { url = wv.getURL(); } catch { /* not ready yet */ }
+      if (s.icon && !samePage(url, s.url)) return;
+      setSiteIcon(s, src);
+    });
+    // History changes on every navigation: update Back/Forward (and the address).
+    for (const ev of ['dom-ready', 'did-navigate', 'did-navigate-in-page', 'did-stop-loading']) {
+      wv.addEventListener(ev, () => { if (active === idOf()) updateNav(ev !== 'did-stop-loading'); });
+    }
+    views.append(wv);
+    webviews.set(id, wv);
+  }
+  return wv;
+}
+
+// Gives the site the favicon at `src` (see page-favicon-updated in
+// getWebview); kept as it was if it cannot be downloaded.
+async function setSiteIcon(site, src) {
+  const icon = /^data:image\//i.test(src) ? src : await window.overlay.fetchIcon(src);
+  if (!icon || !findSite(site.id)) return;
+  site.icon = icon;
+  site.iconSrc = src;
+  save();
+  renderTabs();
+}
+
+function closeWebview(id) {
+  webviews.get(id)?.remove();
+  webviews.delete(id);
+  idleSince.delete(id);
+  lastUrls.delete(id);
+}
+
+function activate(id) {
+  if (id !== SETTINGS) cancelCapture();
+  if (id !== active) logAction(`tab ${tabRef(id)}`);
+  closeNavMenu();
+  // The list's last tab: a site, the Home or the Settings page.
+  const cur = currentList();
+  const tab = id ?? HOME;
+  if (cur.id && cur.activeTab !== tab) { cur.activeTab = tab; save(); }
+  active = id;
+  watchMemory(id === SETTINGS);
+  if (isSite(id)) getWebview(id);
+  home.hidden = id !== null;
+  settingsPage.hidden = id !== SETTINGS;
+  views.hidden = !isSite(id);
+  for (const [wid, wv] of webviews) wv.style.display = wid === id ? 'flex' : 'none';
+  browseEmpty.hidden = !(id === BROWSE && !webviews.has(BROWSE));
+  if (!browseEmpty.hidden) renderBrowseSuggest();
+  markIdle();
+  renderTabs();
+  updateNav(true);
+  // A bar button clicked earlier (Home, Browse, Settings) would keep the
+  // focus, and its focus ring would show on a tab no longer active when
+  // the tab changes by itself (overlay shown over another application).
+  if (document.activeElement?.closest('#bar')) document.activeElement.blur();
+  // Free browsing tab with no page: the address is typed right away.
+  if (id === BROWSE && !webviews.has(BROWSE)) navUrl.focus();
+}
+
+// At startup and after the current list has changed (another application,
+// a list chosen or restored): shows the current list on its last tab, the
+// Home, the Settings page or a site, whose page is opened again if it was
+// closed (see below). If the list has no last tab (or its site was
+// removed), on its first tab; the Home if the list has no sites.
+// `home`: stays on the Home instead (list chosen or restored from the
+// Home, where the click was made).
+function showCurrentList({ home = false } = {}) {
+  const cur = currentList();
+  const last = cur.activeTab;
+  let id;
+  if (home || last === HOME) id = null;
+  else if (last === SETTINGS || last === BROWSE) id = last;
+  else if (cur.sites.some((s) => s.id === last)) id = last;
+  else id = cur.sites[0]?.id ?? null;
+  logAction(`current list: ${listRef(cur)}${pinnedId ? ' (chosen by hand)' : ''}, ${cur.sites.length} sites`);
+  activate(id);
+  render();
+  sweepPages();
+}
+
+// ---------- closing the pages not in use ----------
+//
+// A page (webview) is in use while it is the active tab of the visible
+// overlay. Each of the others (other tabs, pages of the other lists, all
+// of them while the overlay is hidden) is closed after some minutes
+// without use (`unloadAfter`, Settings), whatever its list. Going back to
+// it before then finds it as it was; after, its tab loads again the last
+// page visited (without the history).
+
+const idleSince = new Map();   // site id -> since when its page is not in use
+const lastUrls = new Map();    // site id -> last page visited, for the pages closed by unloadPage
+let unloadAfter = 30;          // minutes
+let overlayVisible = false;    // the window starts hidden (see main.js)
+
+const inUse = (id) => overlayVisible && id === active;
+const unloadDelay = () => unloadAfter * 60000;
+
+// Starts the time of the pages that have just stopped being in use, and
+// stops the one of the page in use.
+function markIdle() {
+  const now = Date.now();
+  for (const id of webviews.keys()) {
+    if (inUse(id)) idleSince.delete(id);
+    else if (!idleSince.has(id)) idleSince.set(id, now);
+  }
+}
+
+// Closes the page of a site, remembering where it was. `byHand`: from the
+// Settings page (see closePages) instead of after the delay.
+function unloadPage(id, byHand = false) {
+  let url = null;
+  try { url = webviews.get(id)?.getURL(); } catch { /* not ready yet */ }
+  logAction(byHand ? `page closed by hand: ${tabRef(id)}` : `page closed after ${unloadAfter} min without use: ${tabRef(id)}`);
+  closeWebview(id);
+  if (url && /^https?:/i.test(url)) lastUrls.set(id, url);
+}
+
+// Closes pages by hand (Settings page, memory section): like after the
+// delay, their tab loads again the last page visited. On the Settings
+// page no page is in use, so any of them can be closed.
+function closePages(ids) {
+  ids = ids.filter((id) => webviews.has(id) && !inUse(id));
+  if (!ids.length) return;
+  for (const id of ids) unloadPage(id, true);
+  renderMemory();
+  setTimeout(() => logMemory(`${ids.length} pages closed by hand`), 2000);
+  // The processes take a moment to end: measured again a little later.
+  setTimeout(updateMemory, 800);
+}
+
+function sweepPages() {
+  markIdle();
+  const now = Date.now();
+  let closed = 0;
+  for (const [id, since] of [...idleSince]) {
+    if (now - since >= unloadDelay()) { unloadPage(id); closed++; }
+  }
+  // Measured a little later: the pages' processes take a moment to end.
+  if (closed) setTimeout(() => logMemory(`${closed} pages closed after ${unloadAfter} min without use`), 2000);
+}
+// The time also runs while the overlay is hidden (timers of a hidden
+// window may be slowed down to once a minute: the delay is approximate).
+setInterval(sweepPages, 30000);
+
+window.overlay.onVisible((visible) => {
+  overlayVisible = visible;
+  if (!visible) closeNavMenu();
+  sweepPages();
+  // The page of the active tab was closed while the overlay was hidden:
+  // it is opened again.
+  if (visible && isSite(active) && !webviews.has(active)) activate(active);
+});
+
+// Minutes left before the page of a site is closed, null if it is in use.
+function minutesToUnload(id) {
+  const since = idleSince.get(id);
+  if (since === undefined) return null;
+  return Math.max(1, Math.ceil((since + unloadDelay() - Date.now()) / 60000));
+}
+
+// Settings: the delay's slider.
+const unloadInput = $('opt-unload'), unloadValue = $('opt-unload-value');
+
+function showUnloadAfter() {
+  unloadValue.textContent = t('settings.minutes', { count: unloadAfter });
+}
+
+function initUnload(range, settings) {
+  unloadAfter = settings.unloadAfter;
+  unloadInput.min = range.min;
+  unloadInput.max = range.max;
+  unloadInput.value = unloadAfter;
+  unloadInput.oninput = () => {
+    unloadAfter = Number(unloadInput.value);
+    showUnloadAfter();
+    window.overlay.setSetting('unloadAfter', unloadAfter);
+    renderMemory();
+  };
+  showUnloadAfter();
+}
+
+// ---------- navigation ----------
+
+const navEl = $('nav'), navBack = $('nav-back'), navForward = $('nav-forward');
+const navSite = $('nav-site'), navReload = $('nav-reload'), navUrl = $('nav-url'), navPin = $('nav-pin');
+const navMore = $('nav-more'), navMenu = $('nav-menu'), navCookies = $('nav-cookies');
+const navZoom = $('nav-zoom'), navZoomOut = $('nav-zoom-out'), navZoomReset = $('nav-zoom-reset'), navZoomIn = $('nav-zoom-in');
+const ZOOM_STEPS = [50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
+const browseEmpty = $('browse-empty');
+let browseStart = '';   // start page of the free browsing tab (settings.browseStart), '' = none
+
+// The address field shows the page's address in every tab with a page,
+// and can be edited in all of them (see navUrl.onkeydown). `showUrl`: update it
+// even while it has the focus (otherwise left alone, so as not to replace
+// what the user is typing), after a navigation or a tab change.
+function updateNav(showUrl = false) {
+  navEl.hidden = !isSite(active);
+  const wv = isSite(active) ? webviews.get(active) : null;
+  // canGoBack/canGoForward/getURL throw until the webview is ready.
+  let back = false, forward = false, url = '';
+  try { back = wv.canGoBack(); forward = wv.canGoForward(); } catch { /* not ready yet */ }
+  try { url = wv.getURL(); } catch { url = wv?.src ?? ''; }
+  navBack.disabled = !back;
+  navForward.disabled = !forward;
+  const browse = active === BROWSE;
+  navUrl.hidden = !isSite(active);
+  navUrl.placeholder = searchName() ? t('nav.addressWith', { engine: searchName() }) : t('nav.address');
+  navPin.hidden = !isSite(active);
+  navMore.hidden = !isSite(active);
+  navCookies.disabled = !cookieDomain(url);
+  navCookies.textContent = cookieDomain(url) ? t('nav.cookiesOf', { domain: cookieDomain(url) }) : t('nav.cookies');
+  if (!navMenu.hidden) updateZoomControls();
+  // In the free browsing tab, the "site home" button goes to the start
+  // page, or without one back to the empty page (disabled while on it).
+  navSite.disabled = browse && !browseStart && !wv;
+  navReload.disabled = !wv;
+  // A page that is already a tab of the list (the tab itself, on its
+  // address, or another one) cannot be pinned: another tab is highlighted.
+  // Also after the in-page navigations (history.pushState), with which
+  // many sites change page without loading it.
+  const match = isSite(active) ? pageMatch(url) : null;
+  navPin.disabled = !/^https?:/i.test(url) || !!match;
+  navPin.title = match ? t('nav.pinned', { name: siteName(match) }) : t('nav.pinTitle');
+  markMatch(match && match.id !== active ? match.id : null);
+  if (showUrl || document.activeElement !== navUrl) {
+    navUrl.value = /^https?:/i.test(url) ? url : '';
+    navUrl.classList.remove('invalid');
+  }
+}
+
+// Search engines of the free browsing tab (settings.searchEngine: the
+// names are validated in main.js, SEARCH_ENGINES): `%s` is replaced by the
+// encoded text. 'custom' uses the address in settings.searchCustom; while
+// it has none, Google is used.
+const SEARCH_ENGINES = {
+  google: { name: 'Google', url: 'https://www.google.com/search?q=%s' },
+  bing: { name: 'Bing', url: 'https://www.bing.com/search?q=%s' },
+  duckduckgo: { name: 'DuckDuckGo', url: 'https://duckduckgo.com/?q=%s' },
+  brave: { name: 'Brave Search', url: 'https://search.brave.com/search?q=%s' },
+  ecosia: { name: 'Ecosia', url: 'https://www.ecosia.org/search?q=%s' },
+  startpage: { name: 'Startpage', url: 'https://www.startpage.com/do/search?q=%s' },
+};
+let searchEngine = 'google', searchCustom = '';
+
+const searchTemplate = () => searchEngine === 'custom'
+  ? searchCustom || SEARCH_ENGINES.google.url
+  : (SEARCH_ENGINES[searchEngine] ?? SEARCH_ENGINES.google).url;
+// Name shown in the field, null for a custom engine.
+const searchName = () => searchEngine === 'custom' ? (searchCustom ? null : SEARCH_ENGINES.google.name)
+  : (SEARCH_ENGINES[searchEngine] ?? SEARCH_ENGINES.google).name;
+
+// What is typed in the field of the free browsing tab: an address (with a
+// scheme, or without spaces and with a host such as "example.com",
+// "localhost:8080" or an IP address), otherwise a search. Returns the page
+// to open, null if there is nothing to open (empty, or an invalid address
+// with a scheme). See urls.js.
+function addressOrSearch(raw) { return OverlayUrls.addressOrSearch(raw, searchTemplate()); }
+
+// The current list's site whose address is the page's (the active tab's
+// own site first), or null. Ignored: http/https, "www.", the final "/" of
+// the path and the fragment (#...).
+function pageMatch(url) {
+  const key = OverlayUrls.pageKey;
+  const page = key(url);
+  if (!page) return null;
+  const own = findSite(active);
+  if (own && key(own.url) === page) return own;
+  return currentList().sites.find((s) => key(s.url) === page) || null;
+}
+
+
+// Highlights the tab of the site `id` (null: none), scrolling to it.
+let matchId = null;
+function markMatch(id) {
+  if (id !== matchId) {
+    matchId = id;
+    if (id) tabsEl.querySelector(`.tab[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+  for (const tab of tabsEl.children) tab.classList.toggle('match', !!id && tab.dataset.id === id);
+}
+
+// Opens an address in the free browsing tab.
+function browseTo(url) {
+  const wv = webviews.get(BROWSE);
+  // loadURL throws until the page is ready (e.g. the start page still loading).
+  if (wv) { try { wv.loadURL(url); } catch { wv.src = url; } } else getWebview(BROWSE, url);
+  activate(BROWSE);
+}
+
+// Empty page of the free browsing tab: the name of the current list's
+// application as an example ("Try for example: <name>"), searched with the chosen engine when
+// clicked. None for the general list.
+const browseSuggest = $('browse-suggest');
+function renderBrowseSuggest() {
+  const cur = currentList();
+  const name = cur.match ? listName(cur) : null;
+  $('browse-example').hidden = !name;
+  browseSuggest.textContent = name ?? '';
+  browseSuggest.title = name ? t('browse.suggestTitle', { name }) : '';
+}
+browseSuggest.onclick = (e) => {
+  e.preventDefault();
+  const text = browseSuggest.textContent;
+  if (!text) return;
+  logAction('Browse: search suggestion');
+  browseTo(searchTemplate().replaceAll('%s', encodeURIComponent(text)));
+  webviews.get(BROWSE)?.focus();
+};
+
+navBack.onclick = () => webviews.get(active)?.goBack();
+navForward.onclick = () => webviews.get(active)?.goForward();
+navReload.onclick = () => webviews.get(active)?.reload();
+navSite.onclick = () => {
+  if (active === BROWSE) {
+    if (browseStart) { browseTo(browseStart); return; }
+    // No start page: the page is closed (with its history) and the empty
+    // page shows again, with the address field ready.
+    closeWebview(BROWSE);
+    logAction('Browse: back to the empty page');
+    activate(BROWSE);
+    return;
+  }
+  const site = findSite(active);
+  if (site) webviews.get(active)?.loadURL(site.url);
+};
+navUrl.onkeydown = (e) => {
+  if (e.key === 'Escape') { updateNav(true); webviews.get(active)?.focus(); return; }
+  if (e.key !== 'Enter') return;
+  const url = addressOrSearch(navUrl.value);
+  if (!url) { navUrl.classList.add('invalid'); return; }
+  if (active === BROWSE) { browseTo(url); webviews.get(BROWSE)?.focus(); return; }
+  openInSiteTab(active, url);
+};
+
+// An address typed in a site's tab: on the host of its page it opens
+// there; on another host (or a search) the tab would leave its site, so
+// after a confirmation it opens in the free browsing tab instead, and the
+// site's tab keeps its page.
+async function openInSiteTab(id, url) {
+  const wv = webviews.get(id);
+  if (!wv) return;
+  let current = '';
+  try { current = wv?.getURL() ?? ''; } catch { /* not ready yet */ }
+  if (sameHost(url, current || findSite(id)?.url)) {
+    logAction(`address typed: ${tabRef(id)}, same site`);
+    // loadURL throws until the page is ready; its promise is rejected when
+    // another navigation replaces it.
+    try { wv.loadURL(url).catch(() => {}); } catch { wv.src = url; }
+    wv.focus();
+    return;
+  }
+  const ok = await openDialog({
+    message: t('nav.otherSiteConfirm', { host: new URL(url).host }),
+    okLabel: t('nav.otherSiteOpen'),
+  });
+  if (!ok) { logAction(`address typed: ${tabRef(id)}, other site, cancelled`); navUrl.focus(); return; }
+  logAction(`address typed: ${tabRef(id)}, other site, opened in Browse`);
+  if (active === id) updateNav(true);   // the tab's field shows its page again
+  browseTo(url);
+  webviews.get(BROWSE)?.focus();
+}
+navUrl.oninput = () => navUrl.classList.remove('invalid');
+navUrl.onfocus = () => navUrl.select();
+navPin.onclick = pinPage;
+
+// "..." menu right of the address: further operations on the active page.
+// Closed by a second click, a click elsewhere (also in the page: the
+// window loses the focus to the webview), Esc, a tab change and when the
+// overlay hides.
+function closeNavMenu() {
+  navMenu.hidden = true;
+  navMore.setAttribute('aria-expanded', 'false');
+}
+navMore.onclick = () => {
+  if (!navMenu.hidden) { closeNavMenu(); return; }
+  navMenu.hidden = false;
+  updateNav();
+  navMore.setAttribute('aria-expanded', 'true');
+};
+document.addEventListener('mousedown', (e) => {
+  if (!navMenu.hidden && !e.target.closest('#nav-menu, #nav-more')) closeNavMenu();
+});
+window.addEventListener('blur', closeNavMenu);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !navMenu.hidden) { e.preventDefault(); closeNavMenu(); navMore.focus(); }
+  const modifier = (e.ctrlKey && !e.metaKey) || (window.overlay.isMac && e.metaKey && !e.ctrlKey);
+  if (e.defaultPrevented || e.altKey || !modifier || !webviews.has(active) || closeDialog) return;
+  let direction;
+  if (e.key === '+' || e.key === '=') direction = 1;
+  else if (e.key === '-') direction = -1;
+  else if (e.key === '0') direction = 0;
+  else return;
+  e.preventDefault();
+  zoomPage(direction);
+});
+
+function updateZoomControls() {
+  let percent;
+  try { percent = Math.round(webviews.get(active).getZoomFactor() * 100); }
+  catch { /* no page or not attached yet */ }
+  navZoom.hidden = percent === undefined;
+  if (navZoom.hidden) return;
+  navZoomReset.textContent = `${percent}%`;
+  navZoomReset.setAttribute('aria-label', t('nav.zoomResetAt', { percent }));
+}
+
+function zoomPage(direction, contentsId = null) {
+  const wv = webviews.get(active);
+  if (!wv || closeDialog) return;
+  try {
+    if (contentsId !== null && wv.getWebContentsId() !== contentsId) return;
+    const percent = Math.round(wv.getZoomFactor() * 100);
+    const next = direction > 0 ? ZOOM_STEPS.find((step) => step > percent)
+      : direction < 0 ? ZOOM_STEPS.findLast((step) => step < percent)
+      : 100;
+    if (next !== undefined && next !== percent) wv.setZoomFactor(next / 100);
+  } catch { /* the page is not attached yet */ }
+  if (!navMenu.hidden) updateZoomControls();
+}
+navZoomOut.onclick = () => zoomPage(-1);
+navZoomReset.onclick = () => zoomPage(0);
+navZoomIn.onclick = () => zoomPage(1);
+window.overlay.onPageZoom(zoomPage);
+
+navCookies.onclick = async () => {
+  closeNavMenu();
+  const id = active;
+  let url = '';
+  try { url = webviews.get(id)?.getURL() ?? ''; } catch { /* not ready yet */ }
+  const domain = cookieDomain(url);
+  if (!domain) return;
+  const ok = await openDialog({
+    message: t('nav.cookiesConfirm', { domain }),
+    okLabel: t('nav.cookiesRemove'),
+    danger: true,
+  });
+  if (!ok) { logAction(`cookie removal cancelled: ${tabRef(id)}`); return; }
+  const count = await window.overlay.clearCookies(domain);
+  logAction(`cookies removed: ${tabRef(id)}, ${count} cookies`);
+  // The page reloads, so it no longer uses what it had from them (e.g. the login).
+  webviews.get(id)?.reload();
+};
+
+// Pins the page of the active tab: it becomes a new tab (site) of the
+// current list, keeping its page and history. From the free browsing tab
+// the new tab goes at the end and the free browsing tab starts again from
+// its start page (or empty); from a site's tab it goes right after it, and
+// that tab starts again from its site's address when it is opened.
+// After a confirmation (the page may change meanwhile: it is read again).
+async function pinPage() {
+  const from = active;
+  const wv = webviews.get(from);
+  const page = () => {
+    try { return { url: normalizeUrl(wv.getURL()), title: wv.getTitle() || null }; } catch { return { url: null, title: null }; }
+  };
+  let { url, title } = page();
+  if (!url || pageMatch(url)) return;
+  const ok = await openDialog({
+    message: t('nav.pinConfirm', { name: title || url, list: listName(currentList()) }),
+    okLabel: t('nav.pin'),
+  });
+  if (!ok || active !== from || webviews.get(from) !== wv) return;
+  ({ url, title } = page());
+  if (!url || pageMatch(url)) return;
+  const site = { id: crypto.randomUUID(), url, title };
+  const l = materialize(currentList());
+  const at = l.sites.findIndex((s) => s.id === from);
+  if (at >= 0) l.sites.splice(at + 1, 0, site); else l.sites.push(site);
+  webviews.delete(from);
+  idleSince.delete(from);
+  lastUrls.delete(from);
+  webviews.set(site.id, wv);
+  save();
+  logAction(`page pinned as ${siteRef(site.id)} (from ${from === BROWSE ? 'Browse' : 'a site tab'})`);
+  activate(site.id);
+  render();
+  if (!title) resolveTitle(site);
+  if (wv.dataset.favicon) setSiteIcon(site, wv.dataset.favicon);
+}
+
+// ---------- drag to reorder ----------
+//
+// The tabs (horizontally) and the site rows of the Home (vertically) are
+// reordered by dragging them. The dragged element follows the pointer, the
+// others make room (animated) when it passes their middle; `scroller`
+// scrolls by itself when the pointer is near its edges. On release onDrop
+// gets the new order (data-id of the elements matching `selector`). A press
+// that moves less than a few pixels stays a click; after a drag the click
+// is swallowed. Renders wait for the end of the drag, which renders again:
+// they would replace the elements being dragged.
+
+let dragging = false;
+
+function makeSortable(item, selector, axis, scroller, onDrop) {
+  const X = axis === 'x';
+  const off = (e) => (X ? e.offsetLeft : e.offsetTop);     // layout position, without transforms
+  const size = (e) => (X ? e.offsetWidth : e.offsetHeight);
+  const coord = (e) => (X ? e.clientX : e.clientY);
+  const scroll = () => (X ? scroller.scrollLeft : scroller.scrollTop);
+  const shift = (d) => (d ? (X ? `translateX(${d}px)` : `translateY(${d}px)`) : '');
+
+  item.addEventListener('pointerdown', (down) => {
+    if (down.button !== 0 || dragging || down.target.closest('button, input, .close')) return;
+    const container = item.parentElement;
+    const items = () => [...container.children].filter((c) => c.matches(selector));
+    const start = coord(down), startOff = off(item), startScroll = scroll();
+    let pointer = start, started = false, frame = 0;
+
+    // A sibling moved by the reordering slides from where it was.
+    const slide = (sib, from) => {
+      sib.style.transition = 'none';
+      sib.style.transform = shift(from - off(sib));
+      void sib.offsetWidth;
+      sib.style.transition = 'transform 150ms ease';
+      sib.style.transform = '';
+    };
+
+    const update = () => {
+      // Scrolls when the pointer is near the edges.
+      const r = scroller.getBoundingClientRect();
+      const edge = 30, speed = 8;
+      const dir = pointer < (X ? r.left : r.top) + edge ? -1 : pointer > (X ? r.right : r.bottom) - edge ? 1 : 0;
+      if (dir) scroller.scrollBy({ [X ? 'left' : 'top']: dir * speed, behavior: 'instant' });
+      // Where the element should be, kept between the first and the last one.
+      let all = items();
+      const min = Math.min(...all.map(off));
+      const max = Math.max(...all.map((c) => off(c) + size(c))) - size(item);
+      const pos = Math.max(min, Math.min(max, startOff + pointer - start + scroll() - startScroll));
+      // The siblings are moved, not the element: taking it out of the page,
+      // even for a moment, would end the pointer capture.
+      for (;;) {
+        const i = all.indexOf(item), prev = all[i - 1], next = all[i + 1];
+        if (next && pos + size(item) > off(next) + size(next) / 2) {
+          const from = off(next);
+          item.before(next);
+          slide(next, from);
+        } else if (prev && pos < off(prev) + size(prev) / 2) {
+          const from = off(prev);
+          item.after(prev);
+          slide(prev, from);
+        } else break;
+        all = items();
+      }
+      item.style.transform = shift(pos - off(item));
+      frame = requestAnimationFrame(update);
+    };
+
+    const move = (e) => {
+      pointer = coord(e);
+      if (started || Math.abs(pointer - start) < 5) return;
+      started = dragging = true;
+      try { item.setPointerCapture(down.pointerId); } catch { /* pointer already released */ }
+      getSelection().removeAllRanges();
+      document.body.classList.add('dragging');
+      item.classList.add('dragging');
+      frame = requestAnimationFrame(update);
+    };
+
+    const end = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+      window.removeEventListener('blur', end);
+      if (!started) return;
+      cancelAnimationFrame(frame);
+      dragging = false;
+      document.body.classList.remove('dragging');
+      item.classList.remove('dragging');
+      item.style.transform = '';
+      const swallow = (e) => { e.stopPropagation(); e.preventDefault(); };
+      window.addEventListener('click', swallow, true);
+      setTimeout(() => window.removeEventListener('click', swallow, true));
+      onDrop(items().map((c) => c.dataset.id));
+      render();
+    };
+
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+    window.addEventListener('blur', end);
+  });
+}
+
+// New order of a list's sites (their ids); saved if it changed.
+function reorderSites(l, ids) {
+  const byId = new Map(l.sites.map((s) => [s.id, s]));
+  const sorted = ids.map((id) => byId.get(id));
+  // Sites added or removed meanwhile: the old order is kept.
+  if (sorted.length !== l.sites.length || sorted.some((s) => !s)) return;
+  if (sorted.every((s, i) => s === l.sites[i])) return;
+  l.sites.splice(0, l.sites.length, ...sorted);
+  logAction(`sites reordered in ${listRef(l)}`);
+  save();
+}
+
+// ---------- render ----------
+
+const CLOSE_ICON = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>';
+
+function renderTabs() {
+  if (dragging) return;   // done at the end of the drag (see makeSortable)
+  homeBtn.classList.toggle('active', active === null);
+  settingsBtn.classList.toggle('active', active === SETTINGS);
+  browseBtn.classList.toggle('active', active === BROWSE);
+  tabsEl.replaceChildren(...currentList().sites.map((site) => {
+    const tab = el('div', 'tab');
+    tab.dataset.id = site.id;
+    tab.classList.toggle('active', site.id === active);
+    makeSortable(tab, '.tab', 'x', tabsEl, (ids) => reorderSites(currentList(), ids));
+    tab.title = siteName(site);
+    tab.onclick = () => activate(site.id);
+    // Middle click on the tab: close it, as in browsers.
+    tab.onauxclick = (e) => { if (e.button === 1) confirmRemove(site.id); };
+    const close = el('span', 'close');
+    close.innerHTML = CLOSE_ICON;
+    close.title = t('site.remove');
+    close.onclick = (e) => { e.stopPropagation(); confirmRemove(site.id); };
+    if (site.icon) {
+      const icon = el('img', 'favicon');
+      icon.src = site.icon;
+      icon.alt = '';
+      icon.draggable = false;
+      icon.onerror = () => icon.remove();
+      tab.append(icon);
+    }
+    tab.append(el('span', 'label', siteName(site)), close);
+    return tab;
+  }));
+  tabsEl.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  // The sites may have changed: the tab to highlight and the Pin button too.
+  updateNav();
+  updateArrows();
+}
+
+function siteRow(l, site, isCurrent) {
+  const row = el('div', 'site');
+  row.dataset.id = site.id;
+  if (editing === site.id) {
+    const key = 'edit:' + site.id;
+    const input = draftInput(key, site.url);
+    const ok = button(t('site.save'), () => updateSite(site.id, input.value));
+    ok.classList.add('primary');
+    const cancel = button(t('site.cancel'), () => { editing = null; drafts.delete(key); showError(); renderHome(); });
+    input.onkeydown = (e) => {
+      if (e.key === 'Enter') ok.click();
+      if (e.key === 'Escape') cancel.click();
+    };
+    row.append(input, ok, cancel);
+  } else {
+    const info = el('div', 'info');
+    const title = el('div', 'title', siteName(site));
+    title.title = siteName(site);
+    info.append(title, el('div', 'url', site.url));
+    // Only the current list's sites are tabs that can be opened.
+    if (isCurrent) info.onclick = () => activate(site.id);
+    else info.classList.add('static');
+    const edit = button(t('site.edit'), () => {
+      editing = site.id;
+      drafts.delete('edit:' + site.id);
+      focusKey = 'edit:' + site.id;
+      showError();
+      renderHome();
+    });
+    row.append(info, edit, button(t('site.remove'), () => confirmRemove(site.id)));
+    makeSortable(row, '.site', 'y', home, (ids) => reorderSites(l, ids));
+  }
+  return row;
+}
+
+// A list on the Home page: header, then (if open) its sites and the add form.
+// The current list starts open, the others closed; each one opens and
+// closes by clicking its header.
+function listSection(l, isCurrent) {
+  const section = el('section', 'list');
+  section.classList.toggle('current', isCurrent);
+  const open = isCurrent ? !collapsed.has(listKey(l)) : expanded.has(l.id);
+
+  const head = el('div', 'list-head toggle');
+  head.append(el('span', 'twisty', open ? '▾' : '▸'));
+  head.onclick = () => {
+    if (isCurrent) { if (!collapsed.delete(listKey(l))) collapsed.add(listKey(l)); }
+    else if (!expanded.delete(l.id)) expanded.add(l.id);
+    renderHome();
+  };
+  const name = el('span', 'name', listName(l));
+  name.title = listName(l);
+  head.append(name);
+  if (isCurrent) head.append(el('span', 'badge', t('lists.current')));
+  if (!l.id) head.append(el('span', 'badge new', t('lists.new')));
+  const app = l.match ? (l.match.exe ?? `"${l.match.title}"`) : t('lists.noApp');
+  const count = t(l.sites.length === 1 ? 'lists.sites.one' : 'lists.sites.other', { count: l.sites.length });
+  head.append(el('span', 'detail', `${app} · ${count}`));
+  if (l.id && !isCurrent) head.append(button(t('lists.use'), () => { setPinned(l.id); showCurrentList({ home: true }); }));
+  if (l.id && l.match) head.append(button(t('lists.remove'), () => confirmRemoveList(l)));
+  section.append(head);
+  if (!open) return section;
+
+  const body = el('div', 'list-body');
+  body.append(...l.sites.map((site) => siteRow(l, site, isCurrent)));
+  if (!l.sites.length) body.append(el('div', 'empty', t(l.id ? 'home.empty' : 'lists.emptyNew')));
+
+  const key = 'add:' + listKey(l);
+  const form = el('form', 'add');
+  const input = draftInput(key, '');
+  input.placeholder = t('home.addPlaceholder');
+  const add = button(t('home.add'), null, 'submit');
+  add.classList.add('primary');
+  form.append(input, add);
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    if (!normalizeUrl(input.value)) {
+      showError(t('site.invalidUrl'), l);
+      focusKey = key;
+      return renderHome();
+    }
+    drafts.delete(key);
+    showError();
+    // A new list gets its id now, so the focus can stay on its add field.
+    materialize(l);
+    focusKey = 'add:' + l.id;
+    addSite(l, input.value);
+  };
+  body.append(form, el('div', 'error', listError?.key === listKey(l) ? listError.msg : ''));
+  section.append(body);
+  return section;
+}
+
+// List chosen by hand: shown with the button to go back to the application's one.
+function renderPinned() {
+  const pinned = pinnedList();
+  $('pinned').hidden = !pinned;
+  if (!pinned) return;
+  $('pinned-label').textContent = t('lists.pinned');
+  $('pinned-name').textContent = $('pinned-name').title = listName(pinned);
+  $('pinned-restore').textContent = $('pinned-restore').title = t('lists.restore', { name: listName(contextList()) });
+}
+
+function renderPreset() {
+  const show = !!preset && !pinnedList() && !contextList().id && preset.exe === context.match?.exe;
+  $('preset').hidden = !show;
+  if (!show) return;
+  const count = t(preset.sites.length === 1 ? 'lists.sites.one' : 'lists.sites.other', { count: preset.sites.length });
+  $('preset-msg').textContent = t('preset.found', { name: preset.name || context.name, count });
+  $('preset-use').textContent = t('preset.use');
+  $('preset-dismiss').textContent = t('preset.dismiss');
+}
+
+// The Home page: current list first, then the others. Rendering replaces
+// the inputs: the text being typed (drafts) and the focus are restored.
+function renderHome() {
+  if (dragging) return;   // done at the end of the drag (see makeSortable)
+  const focused = document.activeElement?.dataset?.key;
+  const selection = focused && [document.activeElement.selectionStart, document.activeElement.selectionEnd];
+  renderPinned();
+  renderPreset();
+  $('export-btn').disabled = !hasSites();
+  const cur = currentList();
+  const others = lists.filter((l) => l !== cur);
+  listsEl.replaceChildren(listSection(cur, true));
+  if (others.length) listsEl.append(el('h2', 'lists-title', t('lists.others')), ...others.map((l) => listSection(l, false)));
+  const key = focusKey ?? focused;
+  const input = key && listsEl.querySelector(`input[data-key="${CSS.escape(key)}"]`);
+  if (input) {
+    input.focus();
+    if (!focusKey && selection) input.setSelectionRange(...selection);
+  }
+  focusKey = null;
+}
+
+function render() { renderTabs(); renderHome(); }
+
+// ---------- scroll arrows ----------
+
+function updateArrows() {
+  const overflow = tabsEl.scrollWidth > tabsEl.clientWidth + 1;
+  leftBtn.hidden = rightBtn.hidden = !overflow;
+  leftBtn.disabled = tabsEl.scrollLeft <= 0;
+  rightBtn.disabled = tabsEl.scrollLeft + tabsEl.clientWidth >= tabsEl.scrollWidth - 1;
+}
+leftBtn.onclick = () => tabsEl.scrollBy({ left: -tabsEl.clientWidth * 0.8 });
+rightBtn.onclick = () => tabsEl.scrollBy({ left: tabsEl.clientWidth * 0.8 });
+tabsEl.addEventListener('scroll', updateArrows);
+tabsEl.addEventListener('wheel', (e) => { tabsEl.scrollLeft += e.deltaY || e.deltaX; e.preventDefault(); }, { passive: false });
+new ResizeObserver(updateArrows).observe(tabsEl);
+
+// ---------- list changes ----------
+
+// Returns the added site, or null if the address is invalid.
+function addSite(l, raw) {
+  const url = normalizeUrl(raw);
+  if (!url) return null;
+  const site = { id: crypto.randomUUID(), url, title: null };
+  materialize(l).sites.push(site);
+  logAction(`site added: ${siteRef(site.id)}`);
+  save();
+  render();
+  resolveTitle(site);
+  return site;
+}
+
+// Adds several sites ({ url, title }) at the end of a list, skipping the
+// addresses it already has. Returns the added sites.
+function addSites(l, entries) {
+  const have = new Set(l.sites.map((s) => s.url));
+  const added = [];
+  for (const e of entries) {
+    const url = normalizeUrl(e.url);
+    if (!url || have.has(url)) continue;
+    have.add(url);
+    added.push({ id: crypto.randomUUID(), url, title: e.title || null });
+  }
+  logAction(`sites added to ${listRef(l)}: ${added.length}` +
+    `${entries.length > added.length ? ` (${entries.length - added.length} already there or invalid)` : ''}`);
+  if (!added.length) return added;
+  materialize(l).sites.push(...added);
+  save();
+  render();
+  for (const site of added) if (!site.title) resolveTitle(site);
+  return added;
+}
+
+function updateSite(id, raw) {
+  const site = findSite(id);
+  const url = normalizeUrl(raw);
+  if (!url) {
+    showError(t('site.invalidUrl'), listOfSite(id));
+    focusKey = 'edit:' + id;
+    return renderHome();
+  }
+  editing = null;
+  drafts.delete('edit:' + id);
+  showError();
+  if (url !== site.url) {
+    logAction(`site address changed: ${siteRef(id)}`);
+    site.url = url;
+    site.title = null;
+    delete site.icon;
+    delete site.iconSrc;
+    lastUrls.delete(id);
+    const wv = webviews.get(id);
+    if (wv) wv.src = url;
+    save();
+    resolveTitle(site);
+  }
+  render();
+}
+
+// If the tab removed was the active one, the next tab is opened, else the
+// previous one, else the free browsing tab.
+function removeSite(id) {
+  const l = listOfSite(id);
+  const at = l.sites.findIndex((s) => s.id === id);
+  const neighbour = l.sites[at + 1] ?? l.sites[at - 1] ?? null;
+  logAction(`site removed: ${siteRef(id)}`);
+  l.sites = l.sites.filter((s) => s.id !== id);
+  if (l.activeTab === id) l.activeTab = null;
+  closeWebview(id);
+  if (editing === id) editing = null;
+  save();
+  if (active === id) activate(neighbour?.id ?? BROWSE);
+  render();
+}
+
+async function confirmRemove(id) {
+  const site = findSite(id);
+  if (!site) return;
+  const ok = await openDialog({
+    message: t('site.confirmRemove', { name: siteName(site) }),
+    okLabel: t('site.remove'),
+    danger: true,
+  });
+  if (ok) removeSite(id);
+}
+
+async function confirmRemoveList(l) {
+  const ok = await openDialog({
+    message: t('lists.confirmRemove', { name: listName(l) }),
+    okLabel: t('lists.remove'),
+    danger: true,
+  });
+  if (!ok || !lists.includes(l)) return;
+  const wasCurrent = currentList() === l;
+  logAction(`list removed: ${listRef(l)} (${l.sites.length} sites)`);
+  lists = lists.filter((x) => x !== l);
+  for (const site of l.sites) closeWebview(site.id);
+  expanded.delete(l.id);
+  if (editing && l.sites.some((s) => s.id === editing)) editing = null;
+  if (pinnedId === l.id) setPinned(null);
+  save();
+  if (wasCurrent) showCurrentList(); else render();
+  lookupPreset();
+}
+
+// Adding from the "+" in the bar: asks for an address or bookmarks (see
+// openAddDialog) and opens the (first) new tab right away.
+async function promptAddTab() {
+  const res = await openAddDialog('url');
+  if (!res) return;
+  if (res.url) {
+    const site = addSite(currentList(), res.url);
+    if (site) activate(site.id);
+  } else {
+    const added = addSites(currentList(), res.bookmarks);
+    if (added.length) activate(added[0].id);
+  }
+}
+
+// "Import bookmarks..." on the Home: only the bookmarks, added to the list
+// chosen in the dialog (the current one at first); the Home stays open.
+async function importBookmarks() {
+  const res = await openAddDialog('bm', { home: true });
+  if (res?.bookmarks) addSites(res.list, res.bookmarks);
+}
+
+// A page asked to open an address in a new tab (see 'site popups' in
+// main.js). It opens in the tab of the same site (same host, "www."
+// ignored) of the current list: the tab of the page that asked, if it is
+// that site, otherwise the first one. If the list has no such tab, the
+// user is asked whether to add the address to the list as a new site.
+const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return null; } };
+
+async function openSiteUrl(url, contentsId) {
+  const host = hostOf(url);
+  if (!host) return;
+  // Asked by the free browsing tab: it opens there.
+  let fromBrowse = false;
+  try { fromBrowse = webviews.get(BROWSE)?.getWebContentsId() === contentsId; } catch { /* not attached yet */ }
+  if (fromBrowse) { browseTo(url); return; }
+  const sites = currentList().sites.filter((s) => hostOf(s.url) === host);
+  const opener = sites.find((s) => {
+    try { return webviews.get(s.id)?.getWebContentsId() === contentsId; } catch { return false; }
+  });
+  const site = opener ?? sites[0];
+  if (site) {
+    const wv = webviews.get(site.id);
+    if (wv) wv.src = url; else getWebview(site.id, url);
+    activate(site.id);
+    return;
+  }
+  const ok = await openDialog({ message: t('openDialog.message', { url }), okLabel: t('addDialog.ok') });
+  if (!ok) return;
+  const added = addSite(currentList(), url);
+  if (added) activate(added.id);
+}
+window.overlay.onOpenSite(openSiteUrl);
+
+// "Open link in new tab" from the context menu of a link (see main.js):
+// asks whether to add the link as a new tab of the current list, right
+// after the tab of the page it comes from (at the end from Browse or a
+// popup); if a tab of the list already has that address, it is shown.
+async function openLinkInNewTab(url, contentsId) {
+  url = normalizeUrl(url);
+  if (!url) return;
+  const existing = pageMatch(url);
+  if (existing) { activate(existing.id); return; }
+  const l = currentList();
+  const ok = await openDialog({
+    message: t('openDialog.newTab', { url, list: listName(l) }),
+    okLabel: t('addDialog.ok'),
+  });
+  // A list not created yet is a new object at every call: it is the same
+  // list if it is still for the same application.
+  const cur = currentList();
+  if (!ok || (cur !== l && (cur.id || l.id || !sameMatch(cur.match, l.match)))) return;
+  const from = l.sites.find((s) => {
+    try { return webviews.get(s.id)?.getWebContentsId() === contentsId; } catch { return false; }
+  });
+  const site = { id: crypto.randomUUID(), url, title: null };
+  materialize(l);
+  const at = from ? l.sites.indexOf(from) : -1;
+  if (at >= 0) l.sites.splice(at + 1, 0, site); else l.sites.push(site);
+  save();
+  logAction(`link opened as ${siteRef(site.id)} (from ${from ? 'a site tab' : 'Browse or a popup'})`);
+  activate(site.id);
+  render();
+  resolveTitle(site);
+}
+window.overlay.onOpenSiteNew(openLinkInNewTab);
+
+// ---------- application the overlay was opened over ----------
+//
+// At every show the main process sends the detected application: its list
+// becomes the current one (unless a list was chosen by hand).
+
+window.overlay.onForegroundApp((app) => {
+  const before = currentList();
+  context = contextOf(app);
+  renameContextList(app);
+  const after = currentList();
+  if (before.id !== after.id || !sameMatch(before.match, after.match)) showCurrentList();
+  else renderHome();
+  lookupPreset();
+});
+
+$('pinned-restore').onclick = () => { setPinned(null); showCurrentList({ home: true }); };
+
+// ---------- predefined lists ----------
+//
+// When the application has no list yet, a predefined one (lists/ in the
+// app, see main.js) is looked for by executable. The first time it is
+// loaded automatically; if that list is removed later, it is only
+// offered on the Home.
+
+let preset = null;                     // { exe, name, sites }: list offered for the current application
+const dismissedPresets = new Set();    // executables whose predefined list was declined (this session)
+let presetsApplied = new Set();        // executables whose predefined list was already loaded automatically
+let presetLookup = 0;                  // ignores answers to lookups that are no longer current
+
+async function lookupPreset() {
+  const exe = context.match?.exe;
+  const lookup = ++presetLookup;
+  preset = null;
+  renderPreset();
+  if (!exe || contextList().id || dismissedPresets.has(exe)) return;
+  const found = await window.overlay.findPreset(exe);
+  if (lookup !== presetLookup || !found || contextList().id) return;
+  if (!presetsApplied.has(exe)) { applyPreset({ exe, ...found }); return; }
+  preset = { exe, ...found };
+  renderPreset();
+}
+
+// Creates the current application's list from a predefined one.
+function applyPreset(p) {
+  const l = materialize(contextList());
+  if (p.name) l.name = p.name;
+  for (const s of p.sites) {
+    const url = normalizeUrl(s.url);
+    if (url) l.sites.push({ id: crypto.randomUUID(), url, title: s.title });
+  }
+  presetsApplied.add(p.exe);
+  window.overlay.presetApplied(p.exe);
+  logAction(`predefined list applied: ${listRef(l)} (${l.sites.length} sites)`);
+  preset = null;
+  save();
+  showCurrentList();
+  for (const site of l.sites) if (!site.title) resolveTitle(site);
+}
+
+$('preset-use').onclick = () => { if (preset) applyPreset(preset); };
+$('preset-dismiss').onclick = () => {
+  if (preset) { dismissedPresets.add(preset.exe); logAction(`predefined list dismissed: ${preset.exe}`); }
+  preset = null;
+  renderPreset();
+};
+
+// ---------- dialog ----------
+//
+// openDialog({ message, input?, placeholder?, okLabel?, danger?, validate? })
+// Without `input` it is a confirmation and returns true/false; with `input`
+// (initial value) it returns the entered text, or null if cancelled.
+
+const dialog = $('dialog'), dialogForm = $('dialog-form'), dialogInput = $('dialog-input');
+const dialogOk = $('dialog-ok'), dialogError = $('dialog-error');
+let closeDialog = null;
+
+function openDialog({ message, input, placeholder = '', okLabel = t('dialog.ok'), danger = false, validate }) {
+  closeDialog?.(null);   // one dialog at a time
+  const withInput = input !== undefined;
+  $('dialog-msg').textContent = message;
+  dialogInput.hidden = !withInput;
+  dialogInput.value = withInput ? input : '';
+  dialogInput.placeholder = placeholder;
+  dialogError.textContent = '';
+  dialogOk.textContent = okLabel;
+  dialogOk.classList.toggle('danger', danger);
+  dialog.hidden = false;
+  setTimeout(() => (withInput ? dialogInput : dialogOk).focus());
+
+  return new Promise((resolve) => {
+    closeDialog = (confirmed) => {
+      closeDialog = null;
+      dialog.hidden = true;
+      dialogForm.onsubmit = null;
+      resolve(withInput ? (confirmed ? dialogInput.value : null) : !!confirmed);
+    };
+    dialogForm.onsubmit = (e) => {
+      e.preventDefault();
+      const err = withInput && validate ? validate(dialogInput.value) : null;
+      if (err) { dialogError.textContent = err; dialogInput.focus(); return; }
+      closeDialog(true);
+    };
+  });
+}
+$('dialog-cancel').onclick = () => closeDialog?.(false);
+// Click on the dark backdrop or Esc: cancel.
+dialog.addEventListener('mousedown', (e) => { if (e.target === dialog) closeDialog?.(false); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && closeDialog) { e.preventDefault(); closeDialog(false); }
+});
+
+// ---------- bookmark tree with checkboxes ----------
+//
+// Used by the import (bookmarks of a browser or of a file) and by the
+// export (the site lists). The tree is made of folders { title, children }
+// and bookmarks { title, url }. A bookmark is selected by its `idOf`
+// (the import selects by address, so the same address in several folders
+// counts once); `selectable` tells whether it can be chosen, `tagOf` a
+// note for its row. A folder's checkbox selects all the selectable
+// bookmarks it contains, the optional `allBox` all of them: those shown,
+// while searching. Folders open and close by clicking them; while
+// searching the folders with results are all open. `status` replaces the
+// tree with a message (loading, error...).
+
+const bookmarksIn = (n) => (n.children ? n.children.flatMap(bookmarksIn) : [n]);
+
+function treePicker({ container, search, allBox, idOf, selectable = () => true, tagOf = () => null, empty, onChange }) {
+  const p = { tree: null, status: null, error: false, selected: new Set(), open: new Set() };
+  const folderTitle = (n) => n.title || '…';
+  const bookmarkTitle = (n) => n.title || hostOf(n.url) || n.url;
+  const idsIn = (nodes) => [...new Set(nodes.flatMap(bookmarksIn).filter(selectable).map(idOf))];
+
+  // Bookmarks whose title or address contains the text, folders with such
+  // bookmarks (all of a folder's bookmarks if its name contains the text).
+  function filter(nodes, q) {
+    if (!q) return nodes;
+    const out = [];
+    for (const n of nodes) {
+      if (n.children) {
+        if (folderTitle(n).toLowerCase().includes(q)) out.push(n);
+        else {
+          const children = filter(n.children, q);
+          if (children.length) out.push({ ...n, children });
+        }
+      } else if (n.title.toLowerCase().includes(q) || n.url.toLowerCase().includes(q)) out.push(n);
+    }
+    return out;
+  }
+
+  // Checkbox for a group of bookmarks: checked if all are selected,
+  // indeterminate if some; clicking selects them all, or none if all were.
+  function groupBox(box, ids) {
+    const chosen = ids.filter((id) => p.selected.has(id)).length;
+    box.disabled = !ids.length;
+    box.checked = ids.length > 0 && chosen === ids.length;
+    box.indeterminate = chosen > 0 && chosen < ids.length;
+    box.onclick = (e) => {
+      e.stopPropagation();
+      const all = chosen === ids.length;
+      for (const id of ids) { if (all) p.selected.delete(id); else p.selected.add(id); }
+      render();
+    };
+  }
+
+  function checkbox() {
+    const box = el('input');
+    box.type = 'checkbox';
+    box.tabIndex = -1;
+    return box;
+  }
+
+  function folderRow(n, depth, q) {
+    const row = el('div', 'bm-row folder');
+    row.style.setProperty('--depth', depth);
+    const open = !!q || p.open.has(n.key);
+    const box = checkbox();
+    groupBox(box, idsIn([n]));
+    row.append(el('span', 'twisty', open ? '▾' : '▸'), box, el('span', 'title', folderTitle(n)),
+      el('span', 'count', String(bookmarksIn(n).length)));
+    row.onclick = () => {
+      if (q) return;
+      if (!p.open.delete(n.key)) p.open.add(n.key);
+      render();
+    };
+    return { row, open };
+  }
+
+  function bookmarkRow(n, depth) {
+    const row = el('div', 'bm-row');
+    row.style.setProperty('--depth', depth);
+    const ok = selectable(n);
+    const box = checkbox();
+    box.disabled = !ok;
+    box.checked = ok && p.selected.has(idOf(n));
+    row.classList.toggle('disabled', !ok);
+    row.title = n.url;
+    row.append(el('span', 'twisty'), box, el('span', 'title', bookmarkTitle(n)), el('span', 'url', n.url));
+    const tag = tagOf(n);
+    if (tag) row.append(el('span', 'tag', tag));
+    const toggle = (e) => {
+      e.stopPropagation();
+      if (!ok) return;
+      if (!p.selected.delete(idOf(n))) p.selected.add(idOf(n));
+      render();
+    };
+    row.onclick = toggle;
+    box.onclick = toggle;
+    return row;
+  }
+
+  function render() {
+    const scroll = container.scrollTop;
+    const message = (text, err) => container.replaceChildren(el('div', 'bm-status' + (err ? ' err' : ''), text));
+    const q = search.value.trim().toLowerCase();
+    const nodes = p.tree && !p.status ? filter(p.tree, q) : [];
+    if (allBox) groupBox(allBox, idsIn(nodes));
+    if (p.status !== null) message(p.status, p.error);
+    else if (!p.tree) message('');
+    else if (!p.tree.length) message(empty());
+    else {
+      const rows = [];
+      const walk = (list, depth) => {
+        for (const n of list) {
+          if (!n.children) { rows.push(bookmarkRow(n, depth)); continue; }
+          const { row, open } = folderRow(n, depth, q);
+          rows.push(row);
+          if (open) walk(n.children, depth + 1);
+        }
+      };
+      walk(nodes, 0);
+      if (rows.length) container.replaceChildren(...rows);
+      else message(t('bookmarks.noMatch'));
+    }
+    container.scrollTop = scroll;
+    onChange?.();
+  }
+
+  // A new tree: `open` 'top' (top folders open) or 'all'; `selectAll`
+  // selects all its bookmarks.
+  p.setTree = (tree, { open = 'top', selectAll = false } = {}) => {
+    let next = 0;
+    const walk = (nodes, depth) => {
+      for (const n of nodes) {
+        if (!n.children) continue;
+        n.key = String(next++);
+        if (open === 'all' || depth === 0) p.open.add(n.key);
+        walk(n.children, depth + 1);
+      }
+    };
+    p.open.clear();
+    p.selected.clear();
+    p.tree = tree;
+    p.status = null;
+    if (tree) {
+      walk(tree, 0);
+      if (selectAll) for (const id of idsIn(tree)) p.selected.add(id);
+    }
+    container.scrollTop = 0;
+    render();
+  };
+  p.setStatus = (text, error = false) => {
+    p.tree = null;
+    p.selected.clear();
+    p.status = text;
+    p.error = error;
+    render();
+  };
+  p.render = render;
+
+  search.addEventListener('input', () => { container.scrollTop = 0; render(); });
+  // Enter in the search field does not confirm the dialog.
+  search.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+  return p;
+}
+
+// ---------- adding sites: address or bookmarks ----------
+//
+// The "+" in the bar opens it with two tabs, Address and Bookmarks, adding
+// to the current list. "Import bookmarks..." on the Home (`home`) opens
+// only the bookmarks, with the choice of the list to add them to (the
+// current one at first). Bookmarks come from a browser found on the
+// system (one source per browser profile) or from an HTML file exported by
+// a browser; they are read by the main process (see bookmarks.js) and
+// chosen in a tree (treePicker), by address: those already in the target
+// list cannot be chosen. Returns { url } or { bookmarks: [{ url, title }],
+// list }, null if cancelled. One dialog at a time: it shares closeDialog
+// with openDialog.
+
+const addDialog = $('add-dialog'), addForm = $('add-form'), addInput = $('add-input');
+const addOk = $('add-ok'), addError = $('add-error');
+const bmSourceSelect = $('bm-source');
+const FILE_SOURCE = ':file';
+let addTab = 'url';
+let addHome = false;     // opened from the Home: bookmarks only, list chosen in the dialog
+let browserBookmarks = true;   // false: the platform cannot read the browsers (macOS), bookmarks come from a file only
+const bm = {
+  sources: null,        // [{ id, browser, profile }], null until listed
+  denied: [],           // browsers whose data the system does not let the app read
+  file: null,           // { name, tree, error } of the HTML file chosen
+  source: null,         // id of the source shown, or FILE_SOURCE
+  loading: false,
+  titles: new Map(),    // address -> title of its first bookmark
+  target: null,         // list the bookmarks are added to
+  targets: [],          // lists that can be chosen (from the Home)
+  existing: new Set(),  // addresses already in the target list
+  request: 0,           // ignores readings that are no longer current
+};
+
+const importPicker = treePicker({
+  container: $('bm-tree'),
+  search: $('bm-search'),
+  allBox: $('bm-all'),
+  idOf: (n) => n.norm,
+  selectable: (n) => !!n.norm && !bm.existing.has(n.norm),
+  tagOf: (n) => (n.norm && bm.existing.has(n.norm) ? t('bookmarks.inList') : null),
+  empty: () => t('bookmarks.empty'),
+  onChange: () => updateAddOk(),
+});
+
+// Names the browsers' own top folders and gives each bookmark its
+// normalized address, the one the lists keep.
+function prepareImport(tree) {
+  bm.titles.clear();
+  const walk = (nodes) => {
+    for (const n of nodes) {
+      if (n.root) n.title = t('bookmarks.root.' + n.root);
+      if (n.children) walk(n.children);
+      else {
+        n.norm = normalizeUrl(n.url);
+        if (n.norm && !bm.titles.has(n.norm)) bm.titles.set(n.norm, n.title);
+      }
+    }
+  };
+  walk(tree);
+  return tree;
+}
+
+// The target list: its addresses cannot be chosen any more (and are
+// dropped from the selection).
+function setTarget(l) {
+  bm.target = l;
+  bm.existing = new Set(l.sites.map((s) => s.url));
+  for (const url of [...importPicker.selected]) if (bm.existing.has(url)) importPicker.selected.delete(url);
+  importPicker.render();
+}
+
+// From the Home: all the lists, in the order of the Home; the current one
+// may still be a new one (created when its first site is added).
+function renderListSelect() {
+  const cur = currentList();
+  bm.targets = [cur, ...lists.filter((l) => l !== cur)];
+  $('add-list').replaceChildren(...bm.targets.map((l, i) =>
+    new Option(l.id ? listName(l) : `${listName(l)} (${t('lists.new')})`, String(i))));
+  // By key: a new current list is a new object at each currentList().
+  $('add-list').value = String(bm.targets.findIndex((l) => listKey(l) === listKey(bm.target)));
+}
+$('add-list').onchange = () => setTarget(bm.targets[Number($('add-list').value)]);
+
+function updateAddOk() {
+  const target = $('add-target');
+  target.hidden = addTab === 'url' || addHome;
+  $('add-list-pick').hidden = !addHome;
+  if (addTab === 'url') {
+    addOk.textContent = t('addDialog.ok');
+    addOk.disabled = false;
+    return;
+  }
+  const n = importPicker.selected.size;
+  target.textContent = t('bookmarks.target', { list: listName(bm.target) });
+  target.title = target.textContent;
+  addOk.textContent = n === 0 ? t('bookmarks.addNone') : t(n === 1 ? 'bookmarks.add.one' : 'bookmarks.add.other', { count: n });
+  addOk.disabled = n === 0;
+}
+
+function showImport(res) {
+  if (res.error) importPicker.setStatus(t(res.denied ? 'bookmarks.deniedSource' : 'bookmarks.error'), true);
+  else importPicker.setTree(prepareImport(res.tree));
+}
+
+// The browsers found but not readable: their bookmarks can still come
+// from an exported file.
+function renderDenied() {
+  $('bm-denied').hidden = !bm.denied.length;
+  $('bm-denied').textContent = bm.denied.length ? t('bookmarks.denied', { browsers: bm.denied.join(', ') }) : '';
+}
+
+// Where the browsers cannot be read (macOS) there is nothing to choose:
+// the select gives way to the name of the chosen file.
+function renderSourceSelect() {
+  const fileName = $('bm-file-name');
+  bmSourceSelect.hidden = !browserBookmarks;
+  fileName.hidden = browserBookmarks;
+  if (!browserBookmarks) {
+    fileName.textContent = bm.file ? bm.file.name : t('bookmarks.noFile');
+    fileName.title = bm.file ? bm.file.name : '';
+    fileName.classList.toggle('none', !bm.file);
+    return;
+  }
+  const options = (bm.sources ?? []).map((s) => new Option(s.profile ? `${s.browser} · ${s.profile}` : s.browser, s.id));
+  if (bm.file) options.push(new Option(t('bookmarks.fileSource', { name: bm.file.name }), FILE_SOURCE));
+  if (!options.length) {
+    const none = new Option(bm.sources ? t('bookmarks.noSources') : t('bookmarks.loading'), '');
+    none.disabled = true;
+    options.push(none);
+  }
+  bmSourceSelect.replaceChildren(...options);
+  bmSourceSelect.disabled = !bm.sources?.length && !bm.file;
+  bmSourceSelect.value = bm.source ?? '';
+}
+
+async function showSource(id) {
+  bm.source = id;
+  renderSourceSelect();
+  const request = ++bm.request;
+  if (id === FILE_SOURCE) return showImport(bm.file);
+  importPicker.setStatus(t('bookmarks.loading'));
+  const res = await window.overlay.readBookmarks(id);
+  if (request === bm.request) showImport(res);
+}
+
+// The sources are listed again at every opening (browsers installed or
+// profiles added meanwhile); the one used last (`last`, remembered by
+// main.js across restarts) is shown first.
+async function loadSources() {
+  const request = ++bm.request;
+  bm.loading = true;
+  importPicker.setStatus(t('bookmarks.loading'));
+  const { sources, denied, last } = await window.overlay.bookmarkSources();
+  if (request !== bm.request) return;
+  bm.loading = false;
+  bm.sources = sources;
+  bm.denied = denied;
+  renderDenied();
+  const first = sources.find((s) => s.id === last) ?? sources[0];
+  if (first) return showSource(first.id);
+  renderSourceSelect();
+  importPicker.setStatus(t(browserBookmarks ? 'bookmarks.noSources' : 'bookmarks.fileOnly'));
+}
+
+bmSourceSelect.onchange = () => showSource(bmSourceSelect.value);
+$('bm-file').onclick = async () => {
+  const res = await window.overlay.openBookmarkFile();
+  if (!res || addDialog.hidden) return;
+  bm.file = res;
+  showSource(FILE_SOURCE);
+};
+
+function showAddTab(tab) {
+  addTab = tab;
+  $('add-tab-url').setAttribute('aria-selected', tab === 'url');
+  $('add-tab-bm').setAttribute('aria-selected', tab === 'bm');
+  $('add-url').hidden = tab !== 'url';
+  $('add-bm').hidden = tab !== 'bm';
+  addDialog.classList.toggle('wide', tab === 'bm');
+  addError.textContent = '';
+  if (tab === 'bm' && !bm.sources && !bm.loading) loadSources();
+  updateAddOk();
+  setTimeout(() => (tab === 'url' ? addInput : $('bm-search')).focus());
+}
+$('add-tab-url').onclick = () => { if (addTab !== 'url') logAction('add dialog: Address tab'); showAddTab('url'); };
+$('add-tab-bm').onclick = () => { if (addTab !== 'bm') logAction('add dialog: Bookmarks tab'); showAddTab('bm'); };
+
+function openAddDialog(tab, { home = false } = {}) {
+  closeDialog?.(null);   // one dialog at a time
+  addHome = home;
+  $('add-tabs').hidden = home;
+  $('import-msg').hidden = !home;
+  addInput.value = '';
+  $('bm-search').value = '';
+  Object.assign(bm, { sources: null, denied: [], file: null, source: null, loading: false });
+  renderDenied();
+  bm.request++;
+  importPicker.setTree(null);
+  setTarget(currentList());
+  if (home) renderListSelect();
+  renderSourceSelect();
+  addDialog.hidden = false;
+  showAddTab(tab);
+  logAction(`add dialog opened (${home ? 'Import bookmarks on the Home' : '"+" in the bar'}, ` +
+    `${tab === 'url' ? 'Address' : 'Bookmarks'} tab)`);
+
+  return new Promise((resolve) => {
+    closeDialog = (result) => {
+      closeDialog = null;
+      if (!result) logAction('add dialog cancelled');
+      else if (result.url) logAction('add dialog: address confirmed');
+      else {
+        const source = bm.source === FILE_SOURCE ? 'file'
+          : bm.sources?.find((s) => s.id === bm.source)?.browser ?? 'unknown source';
+        logAction(`add dialog: ${result.bookmarks.length} bookmarks from ${source} confirmed for ${listRef(result.list)}`);
+      }
+      addDialog.hidden = true;
+      addForm.onsubmit = null;
+      bm.request++;
+      importPicker.setTree(null);
+      resolve(result || null);
+    };
+    addForm.onsubmit = (e) => {
+      e.preventDefault();
+      if (addTab === 'url') {
+        if (!normalizeUrl(addInput.value)) { addError.textContent = t('site.invalidUrl'); addInput.focus(); return; }
+        closeDialog({ url: addInput.value });
+        return;
+      }
+      const chosen = importPicker.selected;
+      if (!chosen.size) return;
+      closeDialog({ bookmarks: [...chosen].map((url) => ({ url, title: bm.titles.get(url) })), list: bm.target });
+    };
+  });
+}
+$('add-cancel').onclick = () => closeDialog?.(null);
+addDialog.addEventListener('mousedown', (e) => { if (e.target === addDialog) closeDialog?.(null); });
+
+// ---------- export ----------
+//
+// "Export bookmarks..." on the Home: the sites of all the lists, one folder
+// per list (current one first, as on the Home), all selected at first.
+// The chosen ones are saved by the main process as an HTML bookmark file
+// (see bookmarks.js), with the same folders, which browsers can import.
+
+const exportDialog = $('export-dialog'), exportForm = $('export-form');
+const exportOk = $('export-ok'), exportError = $('export-error');
+
+const exportPicker = treePicker({
+  container: $('ex-tree'),
+  search: $('ex-search'),
+  allBox: $('ex-all'),
+  idOf: (n) => n.id,
+  empty: () => t('exportDialog.empty'),
+  onChange: () => updateExportOk(),
+});
+
+const hasSites = () => lists.some((l) => l.sites.length);
+
+function updateExportOk() {
+  const n = exportPicker.selected.size;
+  exportOk.textContent = n === 0 ? t('exportDialog.none') : t(n === 1 ? 'exportDialog.one' : 'exportDialog.other', { count: n });
+  exportOk.disabled = n === 0;
+}
+
+function exportTree() {
+  const cur = currentList();
+  return [cur, ...lists.filter((l) => l !== cur)]
+    .filter((l) => l.sites.length)
+    .map((l) => ({ title: listName(l), children: l.sites.map((s) => ({ id: s.id, title: siteName(s), url: s.url })) }));
+}
+
+function openExportDialog() {
+  closeDialog?.(null);   // one dialog at a time
+  $('ex-search').value = '';
+  exportError.textContent = '';
+  exportPicker.setTree(exportTree(), { open: 'all', selectAll: true });
+  exportDialog.hidden = false;
+  setTimeout(() => $('ex-search').focus());
+
+  return new Promise((resolve) => {
+    closeDialog = (result) => {
+      closeDialog = null;
+      exportDialog.hidden = true;
+      exportForm.onsubmit = null;
+      exportPicker.setTree(null);
+      resolve(!!result);
+    };
+    exportForm.onsubmit = async (e) => {
+      e.preventDefault();
+      const chosen = exportPicker.selected;
+      const folders = exportPicker.tree
+        .map((f) => ({ title: f.title, sites: f.children.filter((s) => chosen.has(s.id)).map(({ title, url }) => ({ title, url })) }))
+        .filter((f) => f.sites.length);
+      if (!folders.length) return;
+      exportError.textContent = '';
+      exportOk.disabled = true;
+      const res = await window.overlay.exportBookmarks(folders);
+      if (exportDialog.hidden) return;   // closed meanwhile
+      updateExportOk();
+      if (!res) return;                  // the save dialog was cancelled
+      if (res.error) { exportError.textContent = t('exportDialog.error'); return; }
+      closeDialog(true);
+    };
+  });
+}
+$('export-btn').onclick = openExportDialog;
+$('import-btn').onclick = importBookmarks;
+$('export-cancel').onclick = () => closeDialog?.(null);
+exportDialog.addEventListener('mousedown', (e) => { if (e.target === exportDialog) closeDialog?.(null); });
+
+// ---------- About dialog ----------
+//
+// From the button at the top of the Home: version (and the newer one, see
+// renderUpdate), versions of Electron and system, links to the project
+// (opened by main.js in the system browser, by name) and "Copy
+// information", the same in English for a bug report (written by main.js).
+
+const aboutDialog = $('about-dialog'), aboutCopy = $('about-copy');
+let about = null;   // state.about: versions and system
+let copiedTimer = null;
+
+function openAboutDialog() {
+  closeDialog?.(null);   // one dialog at a time
+  logAction('about dialog opened');
+  $('about-system').textContent =
+    `Electron ${about.electron} · Chromium ${about.chrome} · Node ${about.node}
+` +
+    `${about.os} ${about.osVersion} (${about.arch})${about.store ? ' · Microsoft Store' : ''}`;
+  clearTimeout(copiedTimer);
+  aboutCopy.textContent = t('about.copy');
+  aboutDialog.hidden = false;
+  setTimeout(() => $('about-close').focus());
+  return new Promise((resolve) => {
+    closeDialog = () => {
+      closeDialog = null;
+      aboutDialog.hidden = true;
+      resolve();
+    };
+  });
+}
+$('about-btn').onclick = openAboutDialog;
+$('about-close').onclick = () => closeDialog?.(null);
+aboutDialog.addEventListener('mousedown', (e) => { if (e.target === aboutDialog) closeDialog?.(null); });
+for (const a of aboutDialog.querySelectorAll('a[data-link]')) {
+  a.onclick = (e) => { e.preventDefault(); window.overlay.openAboutLink(a.dataset.link); };
+}
+aboutCopy.onclick = async () => {
+  await window.overlay.copyAbout();
+  aboutCopy.textContent = t('about.copied');
+  clearTimeout(copiedTimer);
+  copiedTimer = setTimeout(() => { aboutCopy.textContent = t('about.copy'); }, 2000);
+};
+
+// When the window gets focus, the keyboard goes to the open site
+// (otherwise it would stay on the page holding the tabs), unless
+// a dialog is open.
+window.addEventListener('focus', () => {
+  if (isSite(active) && !closeDialog) webviews.get(active)?.focus();
+});
+
+homeBtn.onclick = () => activate(null);
+browseBtn.onclick = () => activate(BROWSE);
+settingsBtn.onclick = () => activate(SETTINGS);
+window.overlay.onSettings(() => activate(SETTINGS));
+$('add-tab').onclick = promptAddTab;
+window.overlay.onHome(() => activate(null));
+
+// ---------- shortcut ----------
+
+const shortcutEl = $('shortcut'), shortcutHint = $('shortcut-hint');
+const changeBtn = $('shortcut-change');
+let capturing = false;
+let currentShortcut = null;
+let defaultShortcut = null;   // the platform's, from main.js
+let os = null;                // process.platform, for the names of the keys
+
+function showShortcut(acc, msg, isError) {
+  shortcutEl.textContent = acc ? OverlayAccelerator.acceleratorLabel(acc, os) : t('shortcut.none');
+  shortcutHint.textContent = msg || '';
+  shortcutHint.classList.toggle('err', !!isError);
+}
+
+// Converts a KeyboardEvent into the key of an Electron accelerator.
+// e.code (physical key) is used so the result does not depend on the layout.
+const CODE_KEYS = {
+  Space: 'Space', Tab: 'Tab', Enter: 'Enter', Backspace: 'Backspace',
+  Insert: 'Insert', Delete: 'Delete', Home: 'Home', End: 'End',
+  PageUp: 'PageUp', PageDown: 'PageDown',
+  ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right',
+  Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\',
+  Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/', Backquote: '`',
+  NumpadAdd: 'numadd', NumpadSubtract: 'numsub', NumpadMultiply: 'nummult',
+  NumpadDivide: 'numdiv', NumpadDecimal: 'numdec',
+};
+function keyFromCode(code) {
+  let m;
+  if ((m = code.match(/^Key([A-Z])$/))) return m[1];
+  if ((m = code.match(/^Digit(\d)$/))) return m[1];
+  if ((m = code.match(/^Numpad(\d)$/))) return 'num' + m[1];
+  if (/^F([1-9]|1\d|2[0-4])$/.test(code)) return code;
+  return CODE_KEYS[code] ?? null;
+}
+
+function startCapture() {
+  capturing = true;
+  window.overlay.suspendShortcut(true);
+  shortcutEl.classList.add('capturing');
+  showShortcut('…', t('shortcut.press'));
+  changeBtn.disabled = true;
+}
+function endCapture() {
+  capturing = false;
+  shortcutEl.classList.remove('capturing');
+  changeBtn.disabled = false;
+}
+// Cancels the capture and re-enables the current shortcut.
+function cancelCapture() {
+  if (!capturing) return;
+  endCapture();
+  window.overlay.suspendShortcut(false);
+  showShortcut(currentShortcut);
+}
+async function applyShortcut(acc) {
+  const res = await window.overlay.setShortcut(acc);
+  currentShortcut = res.shortcut;
+  if (res.ok) showShortcut(res.shortcut, t('shortcut.updated'));
+  else showShortcut(res.shortcut, res.error, true);
+}
+window.addEventListener('blur', cancelCapture);
+
+document.addEventListener('keydown', async (e) => {
+  if (!capturing) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.code === 'Escape' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+    cancelCapture();
+    return;
+  }
+  const key = keyFromCode(e.code);
+  if (!key) return;   // modifier alone or unsupported key: wait for the next one
+  const mods = [];
+  if (e.ctrlKey) mods.push('Ctrl');
+  if (e.altKey) mods.push('Alt');
+  if (e.shiftKey) mods.push('Shift');
+  if (e.metaKey) mods.push('Super');
+  // Without modifiers only function keys are allowed, so as not to
+  // "steal" from the whole system a key normally used for typing.
+  if (!mods.length && !/^F\d+$/.test(key)) {
+    showShortcut('…', t('shortcut.needModifier', { meta: OverlayAccelerator.metaKeyName(os) }), true);
+    return;
+  }
+  endCapture();
+  await applyShortcut([...mods, key].join('+'));
+}, true);
+
+changeBtn.onclick = startCapture;
+$('shortcut-reset').onclick = () => { cancelCapture(); applyShortcut(defaultShortcut); };
+
+// ---------- options ----------
+//
+// Each checkbox is bound to a `settings` key in prefs.json and is applied
+// immediately. To add an option: an entry in OPTIONS and its default in
+// main.js (DEFAULT_SETTINGS).
+
+const OPTIONS = { hideOnBlur: $('opt-hide-on-blur'), checkUpdates: $('opt-check-updates'), verboseLog: $('opt-verbose-log') };
+$('show-log').onclick = () => window.overlay.showLog();
+$('clear-log').onclick = async () => {
+  const ok = await openDialog({ message: t('settings.clearLogConfirm'), okLabel: t('settings.clearLog'), danger: true });
+  if (!ok) return;
+  const done = await window.overlay.clearLog();
+  $('log-hint').textContent = t(done ? 'settings.logCleared' : 'settings.logClearError');
+  $('log-hint').classList.toggle('err', !done);
+};
+
+function initOptions(settings) {
+  for (const [key, input] of Object.entries(OPTIONS)) {
+    input.checked = !!settings[key];
+    input.onchange = () => window.overlay.setSetting(key, input.checked);
+  }
+}
+// Changed elsewhere (hideOnBlur from the tray menu).
+window.overlay.onSettingChanged((key, value) => { if (OPTIONS[key]) OPTIONS[key].checked = !!value; });
+
+// ---------- new versions ----------
+//
+// main.js checks the GitHub releases (see 'new versions' there) and sends
+// the newer version, or null: shown next to the app version at the top of
+// the Home and as a strip below the navigation bar, until the user closes
+// the strip (`dismissed`: then on the Home only).
+
+let update = null;   // { version, url, dismissed } or null
+const updateBar = $('update');
+
+function renderUpdate() {
+  updateBar.hidden = !update || update.dismissed;
+  $('app-update').hidden = $('about-update').hidden = !update;
+  if (!update) return;
+  $('update-msg').textContent = t('update.available', { version: update.version });
+  $('app-update-link').textContent = $('about-update-link').textContent = t('update.home', { version: update.version });
+}
+$('update-open').onclick = () => window.overlay.openUpdate();
+$('app-update-link').onclick = $('about-update-link').onclick = (e) => { e.preventDefault(); window.overlay.openUpdate(); };
+$('update-close').onclick = () => window.overlay.dismissUpdate();
+window.overlay.onUpdate((u) => { update = u; renderUpdate(); });
+
+// ---------- start page of the free browsing tab ----------
+//
+// Saved when the field is left or Enter is pressed: empty (no start page)
+// or a valid address, otherwise the field is marked and nothing is saved.
+
+const browseStartInput = $('opt-browse-start'), browseStartHint = $('browse-start-hint');
+const browseStartClear = $('browse-start-clear');
+
+function initBrowseStart(value) {
+  browseStart = value;
+  browseStartInput.value = value;
+  // The "x" empties the field and saves it right away (no start page).
+  const showClear = () => { browseStartClear.hidden = !browseStartInput.value; };
+  showClear();
+  browseStartInput.oninput = showClear;
+  browseStartClear.onclick = () => {
+    browseStartInput.value = '';
+    showClear();
+    commit();
+    browseStartInput.focus();
+  };
+  const commit = () => {
+    const raw = browseStartInput.value.trim();
+    const url = raw ? normalizeUrl(raw) : '';
+    const invalid = url === null;
+    browseStartInput.classList.toggle('invalid', invalid);
+    browseStartHint.classList.toggle('err', invalid);
+    browseStartHint.textContent = t(invalid ? 'settings.browseStartInvalid' : 'settings.browseStartDesc');
+    if (invalid) return;
+    browseStartInput.value = url;
+    showClear();
+    if (url === browseStart) return;
+    browseStart = url;
+    window.overlay.setSetting('browseStart', url);
+  };
+  browseStartInput.onchange = commit;
+  browseStartInput.onkeydown = (e) => { if (e.key === 'Enter') commit(); };
+}
+
+// ---------- search engine of the free browsing tab ----------
+//
+// One of SEARCH_ENGINES, or a custom address with %s in place of the text
+// (shown only for 'custom'; saved like the start page, when valid).
+
+const searchSelect = $('opt-search'), searchCustomInput = $('opt-search-custom'), searchHint = $('search-hint');
+
+// A custom address: an http(s) address containing %s, normalized like the
+// sites' (https:// added if missing); null if invalid, '' if empty.
+function normalizeTemplate(raw) {
+  const text = raw.trim();
+  if (!text) return '';
+  if (!text.includes('%s')) return null;
+  const MARK = 'QUERY0SEARCH0TEXT';
+  return normalizeUrl(text.replaceAll('%s', MARK))?.replaceAll(MARK, '%s') ?? null;
+}
+
+function renderSearch(invalid = false) {
+  const options = Object.entries(SEARCH_ENGINES).map(([key, e]) => new Option(e.name, key));
+  searchSelect.replaceChildren(...options, new Option(t('settings.searchCustom'), 'custom'));
+  searchSelect.value = searchEngine;
+  const custom = searchEngine === 'custom';
+  searchCustomInput.hidden = searchHint.hidden = !custom;
+  searchCustomInput.classList.toggle('invalid', invalid);
+  searchHint.classList.toggle('err', invalid);
+  searchHint.textContent = t(invalid ? 'settings.searchCustomInvalid' : 'settings.searchCustomDesc');
+  updateNav();
+}
+
+function initSearch(settings) {
+  searchEngine = settings.searchEngine;
+  searchCustom = settings.searchCustom;
+  searchCustomInput.value = searchCustom;
+  searchSelect.onchange = () => {
+    searchEngine = searchSelect.value;
+    window.overlay.setSetting('searchEngine', searchEngine);
+    renderSearch();
+    if (searchEngine === 'custom' && !searchCustom) searchCustomInput.focus();
+  };
+  const commit = () => {
+    const url = normalizeTemplate(searchCustomInput.value);
+    if (url === null) { renderSearch(true); return; }
+    searchCustomInput.value = url;
+    renderSearch();
+    if (url === searchCustom) return;
+    searchCustom = url;
+    window.overlay.setSetting('searchCustom', url);
+    updateNav();
+  };
+  searchCustomInput.onchange = commit;
+  searchCustomInput.onkeydown = (e) => { if (e.key === 'Enter') commit(); };
+  renderSearch();
+}
+
+// ---------- fixed tabs: icon and name, or icon only ----------
+
+const fixedTabsSelect = $('opt-fixed-tabs');
+
+function applyFixedTabs(value) {
+  document.body.classList.toggle('fixed-icons', value === 'icons');
+  updateArrows();
+}
+
+function initFixedTabs(value) {
+  fixedTabsSelect.value = value;
+  applyFixedTabs(value);
+  fixedTabsSelect.onchange = () => {
+    applyFixedTabs(fixedTabsSelect.value);
+    window.overlay.setSetting('fixedTabs', fixedTabsSelect.value);
+  };
+}
+
+// ---------- opacity ----------
+//
+// The slider works in percent; the setting is a fraction (0.3–1). It is
+// applied while dragging: by the main process where the window is
+// translucent by itself, here via CSS where the platform requires it
+// (state.platform.opacity === 'css'). Hidden where neither is possible.
+
+const opacityGroup = $('opacity-setting');
+const opacityInput = $('opt-opacity'), opacityValue = $('opt-opacity-value');
+let opacityMode = 'none';
+
+function showOpacity(value) {
+  opacityValue.textContent = `${Math.round(value * 100)}%`;
+  if (opacityMode === 'css') document.documentElement.style.setProperty('--window-opacity', value);
+}
+
+function initOpacity(platform, value) {
+  opacityMode = platform.opacity;
+  opacityGroup.hidden = opacityMode === 'none';
+  if (opacityMode === 'none') return;
+  if (opacityMode === 'css') document.documentElement.classList.add('css-opacity');
+  opacityInput.min = Math.round(platform.opacityRange.min * 100);
+  opacityInput.max = Math.round(platform.opacityRange.max * 100);
+  opacityInput.value = Math.round(value * 100);
+  showOpacity(value);
+  opacityInput.oninput = () => {
+    const v = Number(opacityInput.value) / 100;
+    showOpacity(v);
+    window.overlay.setSetting('opacity', v);
+  };
+}
+
+// ---------- accent color ----------
+//
+// Predefined palette: the setting holds the name (validated by main.js
+// against the same list), the page turns it into the CSS variables.
+// accent: base color (lines, backgrounds of the confirmation buttons);
+// text: lighter, readable as text on the dark background.
+
+const ACCENT_COLORS = {
+  amber:  { accent: '#f0a030', text: '#f5b750' },
+  orange: { accent: '#f07a3a', text: '#f79b66' },
+  red:    { accent: '#e5484d', text: '#f2787b' },
+  pink:   { accent: '#e5559a', text: '#f07fb3' },
+  purple: { accent: '#9b6cf0', text: '#b796f6' },
+  blue:   { accent: '#4a90f5', text: '#7db0ff' },
+  cyan:   { accent: '#22b8c8', text: '#5fd3df' },
+  green:  { accent: '#4cb85a', text: '#7acc84' },
+};
+const accentsEl = $('accents');
+let accentSetting = 'amber';
+
+function applyAccent(name) {
+  accentSetting = ACCENT_COLORS[name] ? name : 'amber';
+  const { accent, text } = ACCENT_COLORS[accentSetting];
+  document.documentElement.style.setProperty('--accent', accent);
+  document.documentElement.style.setProperty('--accent-text', text);
+  for (const b of accentsEl.children) b.setAttribute('aria-checked', b.dataset.accent === accentSetting);
+}
+
+// Swatches, rebuilt when the language changes (their names are the tooltips).
+function renderAccents() {
+  accentsEl.replaceChildren(...Object.entries(ACCENT_COLORS).map(([name, { accent }]) => {
+    const b = el('button');
+    b.type = 'button';
+    b.dataset.accent = name;
+    b.setAttribute('role', 'radio');
+    b.title = t('accent.' + name);
+    b.style.setProperty('--swatch', accent);
+    b.onclick = () => { applyAccent(name); window.overlay.setSetting('accent', name); };
+    return b;
+  }));
+  applyAccent(accentSetting);
+}
+
+// ---------- memory ----------
+//
+// On the Settings page, updated every 2 seconds while it is open and the
+// window is visible: total memory of the app and its split among the
+// processes. Each open page usually has a process of its own (pages of the
+// same site may share one); the pages of the other lists stay loaded too.
+// How it is measured depends on the platform (memoryUsage in platform/).
+
+const memoryTotal = $('memory-total'), memoryKind = $('memory-kind'), memoryTable = $('memory-table');
+const closeAllPagesBtn = $('memory-close-all');
+let memoryTimer = null;
+let memory = null;   // last measurement from main.js
+// Ids of the lists whose pages are shown in the table (each list's row
+// opens and closes them, like the lists on the Home page); closed at first.
+const memoryExpanded = new Set();
+
+function formatBytes(bytes) {
+  const mb = bytes / 1048576;
+  const fmt = (v, digits) => v.toLocaleString(i18n.language, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return mb >= 1024 ? `${fmt(mb / 1024, 2)} GB` : `${fmt(mb, 0)} MB`;
+}
+
+// What a process hosts: the overlay's page, open sites (`pages`: their
+// ids, `list`: their list when they all belong to the same one), or else
+// its type; null for the minor ones (added up in a single row).
+function memoryLabel(p, siteOfContents) {
+  if (p.ui) return { label: t('memory.ui'), app: true };
+  const ids = p.contents.map((id) => siteOfContents.get(id)).filter((id) => id === BROWSE || findSite(id));
+  if (ids.length) {
+    const owners = new Set(ids.map((id) => listOfSite(id) ?? null));
+    const list = owners.size === 1 ? [...owners][0] : null;
+    const label = ids.map((id) => {
+      const min = minutesToUnload(id);
+      const s = findSite(id);
+      // Within its list's group the list is not repeated.
+      const label = !s ? t('bar.browse') : list ? siteName(s) : `${siteName(s)} · ${listName(listOfSite(id))}`;
+      return min === null ? label : `${label} ${t('memory.unloadIn', { count: min })}`;
+    }).join(', ');
+    return { label, pages: ids, list };
+  }
+  if (p.type === 'Browser') return { label: t('memory.main'), app: true };
+  if (p.type === 'GPU') return { label: t('memory.gpu'), app: true };
+  return null;
+}
+
+// The table is rebuilt at every measurement: not while a button is being
+// pressed, or the click would be lost.
+let memoryPressed = false;
+memoryTable.addEventListener('pointerdown', () => { memoryPressed = true; });
+window.addEventListener('pointerup', () => { memoryPressed = false; }, true);
+window.addEventListener('pointercancel', () => { memoryPressed = false; }, true);
+
+function renderMemory() {
+  if (!memory) return;
+  const siteOfContents = new Map();
+  for (const [id, wv] of webviews) {
+    try { siteOfContents.set(wv.getWebContentsId(), id); } catch { /* not attached yet */ }
+  }
+  // First the app's own processes (interface, main process, GPU, other
+  // processes), sorted by memory; then, set apart, the pages, sorted by
+  // memory: grouped by list (application), one group per list with its
+  // total, and as single rows Browse and the processes shared by pages of
+  // different lists.
+  const own = [], entries = [];
+  const groups = new Map();   // list -> group entry
+  let total = 0, other = 0;
+  for (const p of memory.processes) {
+    total += p.bytes;
+    const row = memoryLabel(p, siteOfContents);
+    if (!row) { other += p.bytes; continue; }
+    // A page just closed whose process has not ended yet: no longer listed.
+    if (row.pages) row.pages = row.pages.filter((id) => webviews.has(id));
+    row.bytes = p.bytes;
+    if (row.app) { own.push(row); continue; }
+    if (!row.list) { entries.push(row); continue; }
+    let g = groups.get(row.list);
+    if (!g) {
+      g = { label: listName(row.list), id: row.list.id, bytes: 0, rows: [] };
+      groups.set(row.list, g);
+      entries.push(g);
+    }
+    g.bytes += row.bytes;
+    g.rows.push(row);
+  }
+  const byBytes = (a, b) => b.bytes - a.bytes;
+  if (other) own.push({ label: t('memory.other'), bytes: other });
+  own.sort(byBytes);
+  entries.sort(byBytes);
+  for (const g of groups.values()) g.rows.sort(byBytes);
+  memoryTotal.textContent = t('memory.total', { size: formatBytes(total) });
+  memoryKind.textContent = t('memory.kind.' + memory.kind);
+  closeAllPagesBtn.disabled = ![...webviews.keys()].some((id) => !inUse(id));
+  if (memoryPressed) return;
+
+  const closeButton = (closable, title) => {
+    const b = el('button', null, t('memory.close'));
+    b.type = 'button';
+    b.title = t(title);
+    b.onclick = () => closePages(closable);
+    return b;
+  };
+  const tr = (cls, label, bytes, button) => {
+    const row = el('tr', cls);
+    const name = el('td', null, label);
+    name.title = label;
+    const action = el('td', 'action');
+    if (button) action.append(button);
+    row.append(name, el('td', 'size', formatBytes(bytes)), action);
+    return row;
+  };
+  // Pages sharing a process are closed together: the memory is freed
+  // only when all of them are.
+  const processRow = ({ label, bytes, pages }, cls) => {
+    const closable = pages?.filter((id) => !inUse(id)) ?? [];
+    return tr(cls, label, bytes, closable.length &&
+      closeButton(closable, closable.length > 1 ? 'memory.closeShared' : 'memory.closeTitle'));
+  };
+  const ownRows = own.map((r) => processRow(r, null));
+  ownRows.at(-1)?.classList.add('own-end');
+  memoryTable.replaceChildren(...ownRows, ...entries.flatMap((e) => {
+    if (!e.rows) return [processRow(e, null)];
+    const closable = e.rows.flatMap((r) => r.pages).filter((id) => !inUse(id));
+    const open = memoryExpanded.has(e.id);
+    const head = tr('group toggle', e.label, e.bytes, closable.length && closeButton(closable, 'memory.closeList'));
+    head.firstChild.prepend(el('span', 'twisty', open ? '▾' : '▸'));
+    head.onclick = (ev) => {
+      if (ev.target.closest('button')) return;
+      if (!memoryExpanded.delete(e.id)) memoryExpanded.add(e.id);
+      renderMemory();
+    };
+    return open ? [head, ...e.rows.map((r) => processRow(r, 'in-group'))] : [head];
+  }));
+}
+
+closeAllPagesBtn.onclick = () => closePages([...webviews.keys()]);
+
+async function updateMemory() {
+  if (document.visibilityState !== 'visible') return;
+  memory = await window.overlay.memory();
+  if (active === SETTINGS) renderMemory();
+}
+
+function watchMemory(on) {
+  clearInterval(memoryTimer);
+  memoryTimer = null;
+  if (!on) return;
+  updateMemory();
+  memoryTimer = setInterval(updateMemory, 2000);
+}
+
+// ---------- language ----------
+//
+// Texts come from locales/*.json through the main process. Fixed texts are
+// marked in the HTML (data-i18n for the content, data-i18n-title and
+// data-i18n-placeholder for those attributes); the others use t() while
+// rendering. Changing language re-applies everything without reloading the
+// page, so the open tabs are kept.
+
+const languageSelect = $('opt-language');
+let i18n = { messages: {}, languages: [] };
+let languageSetting = 'system';
+
+function t(key, params = {}) {
+  const text = i18n.messages[key] ?? key;
+  return text.replace(/\{(\w+)\}/g, (m, name) => params[name] ?? m);
+}
+
+function renderLanguageSelect() {
+  const nameOf = (code) => i18n.languages.find((l) => l.code === code)?.name ?? code;
+  const choices = [
+    { value: 'system', label: t('settings.languageSystem', { name: nameOf(i18n.system) }) },
+    ...i18n.languages.map((l) => ({ value: l.code, label: l.name })),
+  ];
+  languageSelect.replaceChildren(...choices.map(({ value, label }) => new Option(label, value)));
+  // A saved language no longer available counts as the system one.
+  languageSelect.value = choices.some((c) => c.value === languageSetting) ? languageSetting : 'system';
+}
+
+function applyI18n(state) {
+  i18n = state;
+  document.documentElement.lang = i18n.language;
+  for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
+  for (const el of document.querySelectorAll('[data-i18n-title]')) el.title = t(el.dataset.i18nTitle);
+  for (const el of document.querySelectorAll('[data-i18n-label]')) el.setAttribute('aria-label', t(el.dataset.i18nLabel));
+  for (const el of document.querySelectorAll('[data-i18n-placeholder]')) el.placeholder = t(el.dataset.i18nPlaceholder);
+  renderLanguageSelect();
+  renderAccents();
+}
+
+languageSelect.onchange = async () => {
+  languageSetting = languageSelect.value;
+  applyI18n(await window.overlay.setLanguage(languageSetting));
+  // Texts built while rendering, and messages still in the old language.
+  showError();
+  render();
+  renderSearch(searchCustomInput.classList.contains('invalid'));
+  renderMemory();
+  renderUpdate();
+  showUnloadAfter();
+  if (!capturing) showShortcut(currentShortcut);
+};
+
+// ---------- startup ----------
+
+(async () => {
+  const state = await window.overlay.loadState();
+  initOpacity(state.platform, state.settings.opacity);
+  browserBookmarks = state.platform.browserBookmarks;
+  accentSetting = state.settings.accent;
+  languageSetting = state.settings.language;
+  applyI18n(state.i18n);
+  lists = state.lists;
+  pinnedId = state.pinnedList;
+  presetsApplied = new Set(state.presetsApplied);
+  context = contextOf(state.foregroundApp);
+  renameContextList(state.foregroundApp);
+  currentShortcut = state.shortcut;
+  defaultShortcut = state.defaultShortcut;
+  os = state.platform.os;
+  showShortcut(currentShortcut);
+  initOptions(state.settings);
+  initUnload(state.unloadRange, state.settings);
+  initBrowseStart(state.settings.browseStart);
+  initSearch(state.settings);
+  initFixedTabs(state.settings.fixedTabs);
+  $('app-version').textContent = t('home.version', { version: state.version });
+  $('about-version').textContent = t('home.version', { version: state.version });
+  about = state.about;
+  $('check-updates-setting').hidden = !state.updates;
+  update = state.update;
+  renderUpdate();
+  // No page is open yet: the current list starts from its first tab,
+  // unless it was left on the Home or the Settings page.
+  showCurrentList();
+  lookupPreset();
+  for (const l of lists) for (const site of l.sites) if (!site.title) resolveTitle(site);
+})();

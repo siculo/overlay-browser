@@ -1,0 +1,115 @@
+// The overlay's window shows only its own page (see 'overlay window' in
+// main.js) and the IPC channels answer only that page (see 'IPC').
+const fs = require('fs');
+const path = require('path');
+const { test, expect } = require('@playwright/test');
+const { launch, startServer, site, list } = require('./helpers');
+
+let server;
+test.beforeAll(async () => { server = await startServer(); });
+test.afterAll(async () => { await server.close(); });
+
+let o;
+test.afterEach(async () => { await o?.close(); o = null; });
+
+const PRELOAD = path.join(__dirname, '..', '..', 'preload.js');
+const logText = () => fs.readFileSync(path.join(o.dir, 'overlay.log'), 'utf8');
+const windowCount = () => o.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+
+test('the overlay page cannot be navigated away nor open windows', async () => {
+  o = await launch();
+  const { page } = o;
+  const start = page.url();
+  expect(start).toMatch(/\/index\.html$/);
+
+  await page.evaluate((url) => { location.href = url; }, server.url('/Elsewhere'));
+  await expect.poll(logText).toContain('overlay page: navigation blocked');
+  expect(page.url()).toBe(start);
+  // The page still works and still reaches the main process.
+  const state = await page.evaluate(() => window.overlay.loadState());
+  expect(state.version).toBeTruthy();
+
+  expect(await page.evaluate((url) => window.open(url), server.url('/Popup'))).toBeNull();
+  await expect.poll(logText).toContain('overlay page: new window blocked');
+  expect(await windowCount()).toBe(1);
+
+  // A "#" link of the page changes only the fragment: still the overlay page.
+  await page.evaluate(() => { location.hash = 'x'; });
+  expect((await page.evaluate(() => window.overlay.loadState())).version).toBeTruthy();
+});
+
+test('another page with the bridge is refused by every channel', async () => {
+  const a = site(server.url('/Kept'), 'Kept');
+  o = await launch({ prefs: { lists: [list(null, [a])] } });
+  const before = o.savedPrefs().lists;
+
+  const result = await o.app.evaluate(async ({ BrowserWindow }, { url, preload }) => {
+    const w = new BrowserWindow({ show: false, webPreferences: { preload } });
+    await w.loadURL(url);
+    const r = await w.webContents.executeJavaScript(`(async () => {
+      const outcome = (p) => p.then(() => 'answered', () => 'refused');
+      return {
+        bridge: typeof window.overlay,
+        load: await outcome(window.overlay.loadState()),
+        save: await outcome(window.overlay.saveLists([])),
+        cookies: await outcome(window.overlay.clearCookies('example.com')),
+      };
+    })()`);
+    await w.webContents.executeJavaScript(`window.overlay.logAction('from another page')`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    w.destroy();
+    return r;
+  }, { url: server.url('/Foreign'), preload: PRELOAD });
+
+  expect(result).toEqual({ bridge: 'object', load: 'refused', save: 'refused', cookies: 'refused' });
+  expect(o.savedPrefs().lists).toEqual(before);
+  await expect.poll(logText).toContain('ipc: lists:save refused, not from the overlay page');
+  expect(logText()).toContain('ipc: log:action refused, not from the overlay page');
+  expect(logText()).not.toContain('from another page');
+  // The overlay page itself is still answered.
+  expect((await o.page.evaluate(() => window.overlay.loadState())).lists).toEqual(before);
+});
+
+test('the overlay page runs no inline or remote scripts and loads no remote images', async () => {
+  const url = server.url('/Start');
+  o = await launch({ prefs: { lists: [list(null, [site(url, 'Start')])] } });
+  const { page } = o;
+  const result = await page.evaluate(async (remote) => {
+    const inline = document.createElement('script');
+    inline.textContent = 'window.inlineRan = true;';
+    document.head.append(inline);
+    const loaded = (el) => new Promise((resolve) => { el.onload = () => resolve('loaded'); el.onerror = () => resolve('blocked'); });
+    const script = document.createElement('script');
+    script.src = remote + '/script.js';
+    const scriptDone = loaded(script);
+    document.head.append(script);
+    const img = new Image();
+    const imgDone = loaded(img);
+    img.src = remote + '/icon.png';
+    return { inline: window.inlineRan === true, script: await scriptDone, image: await imgDone };
+  }, server.base);
+  expect(result).toEqual({ inline: false, script: 'blocked', image: 'blocked' });
+  // The three violations just caused are expected (reported asynchronously):
+  // any other error still fails the test.
+  const csp = (e) => /Content Security Policy/i.test(e);
+  await expect.poll(() => o.pageErrors.filter(csp).length).toBe(3);
+  o.pageErrors.splice(0, o.pageErrors.length, ...o.pageErrors.filter((e) => !csp(e)));
+
+  // The app's own content still works: styles, the logo, a site's webview.
+  await o.page.locator('#tabs .tab').first().click();
+  await o.inSite(url, () => true);
+  expect(await page.evaluate(() => ({
+    hidden: getComputedStyle(document.querySelector('[hidden]')).display,
+    logo: document.getElementById('app-logo').naturalWidth > 0,
+    webview: getComputedStyle(document.querySelector('webview:not([style*="none"])') ?? document.querySelector('webview')).display,
+  }))).toEqual({ hidden: 'none', logo: true, webview: 'flex' });
+});
+
+test('a failed load of the overlay page is logged as an error, without the address', async () => {
+  o = await launch();
+  await o.app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].webContents.emit('did-fail-load', {}, -6, 'ERR_FILE_NOT_FOUND', 'file:///secret/index.html', true);
+  });
+  await expect.poll(logText).toContain('overlay page: failed to load (ERR_FILE_NOT_FOUND)');
+  expect(logText()).not.toContain('secret');
+});

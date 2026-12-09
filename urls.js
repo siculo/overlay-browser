@@ -79,5 +79,35 @@
     return !!ha && ha === host(b);
   }
 
-  return { normalizeUrl, addressOrSearch, pageKey, samePage, sameHost, cookieDomain };
+  // Schemes a site page or popup never navigates to (main.js,
+  // 'web-contents-created'): local files and the browser's internal pages.
+  // A list of the refused schemes, not of the allowed ones: the links to
+  // other applications (steam:, mailto:...) must reach their confirmation
+  // (permissions.js), and some sites show documents from blob: addresses.
+  const LOCAL_SCHEMES = ['file', 'filesystem', 'view-source', 'chrome', 'chrome-untrusted',
+    'chrome-extension', 'chrome-search', 'devtools'];
+
+  function isLocalUrl(url) {
+    const m = /^([a-z][a-z\d+.-]*):/i.exec(typeof url === 'string' ? url.trim() : '');
+    return !!m && LOCAL_SCHEMES.includes(m[1].toLowerCase());
+  }
+
+  // Title of a site popup (main.js, 'site popups'): the origin of its page,
+  // which the page cannot change, in place of the page's title, which could
+  // imitate another site's address. Host and port, internationalized names
+  // in their xn-- form (a look-alike of a known name stays visible);
+  // `notSecure` appended for http. Without an origin (data:...) the scheme,
+  // about:blank as it is.
+  function popupTitle(url, notSecure) {
+    let u;
+    try { u = new URL(url); } catch { return ''; }
+    if (u.protocol === 'about:') return `about:${u.pathname}`;
+    if (u.origin && u.origin !== 'null') {
+      const origin = new URL(u.origin);
+      return origin.protocol === 'https:' ? origin.host : `${origin.host} — ${notSecure}`;
+    }
+    return u.protocol;
+  }
+
+  return { normalizeUrl, addressOrSearch, pageKey, samePage, sameHost, cookieDomain, isLocalUrl, popupTitle };
 }));
