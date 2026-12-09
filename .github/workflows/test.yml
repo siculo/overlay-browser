@@ -50,8 +50,10 @@ jobs:
         if: runner.os != 'Linux'
         run: npm run test:e2e
 
+      # Kept also when every test passed, some only on retry (flaky): the
+      # traces of the failed attempt show what went wrong.
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: ${{ !cancelled() && hashFiles('test-results/**/trace.zip') != '' }}
         with:
           name: test-results-${{ runner.os }}
           path: |
