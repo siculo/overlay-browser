@@ -31,7 +31,7 @@ for (const code of codes.filter((c) => c !== 'en')) {
 
 test('locales: the keys used by the code exist', () => {
   const used = new Set();
-  for (const file of ['main.js', 'index.html']) {
+  for (const file of ['main.js', 'index.html', 'index.js']) {
     const src = fs.readFileSync(path.join(root, file), 'utf8');
     for (const m of src.matchAll(/\bt\(\s*'([\w.]*\w)'/g)) used.add(m[1]);
     for (const m of src.matchAll(/data-i18n(?:-[\w-]+)?="([\w.]+)"/g)) used.add(m[1]);

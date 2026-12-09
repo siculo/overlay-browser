@@ -19,8 +19,12 @@ What it saves stays on your computer.
   name of that application's executable or, when it cannot be known, by the
   title of its window.
 - **Browsing data**: cookies, cache and the data that websites store, like
-  in any browser, in the same folder. You can delete the cookies of a site
-  from the app (*Delete cookies*).
+  in any browser, in the same folder. The cookies are encrypted with your
+  operating system's keys, as Chrome does. You can delete the cookies of a
+  site from the app (*Delete cookies*).
+- **Downloaded files**: only after you confirm them, where you choose. While
+  a file downloads it is kept in the same folder, and deleted if the
+  download does not complete.
 - **A diagnostic log** (`overlay.log`) of what happens in the app, used to
   investigate problems. It never contains the addresses or titles of the
   pages you visit nor the keys you press. It stays on your computer: it
@@ -47,10 +51,13 @@ versions, delete the app's data folder (see the
   governed by their own privacy policies.
 - **Your searches**, to the search engine you chose in the settings.
 - **Page titles and site icons**: the app downloads a site's page title
-  from that site when you add it, and its icon when its page loads.
+  from that site when you add it, without your cookies for that site (the
+  site does not see it as a visit of your account), and its icon when its
+  page loads, like the page itself.
 - **Update check** (not in the Microsoft Store version, which the Store
   updates): the versions downloaded from GitHub ask GitHub's public
   interface for newer versions at startup and every 6 hours. The request
+  is sent without cookies, even if you signed in to GitHub in the app, and
   contains no information about you beyond what any internet connection
   shows (such as your IP address, under
   [GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)).

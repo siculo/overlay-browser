@@ -216,5 +216,18 @@
   "shortcut.press": "Drücke die neue Tastenkombination (Esc zum Abbrechen).",
   "shortcut.updated": "Tastenkombination aktualisiert.",
   "shortcut.needModifier": "Verwende eine Funktionstaste (F1–F24) oder eine Kombination mit Strg, Alt, Umschalt oder {meta}.",
-  "shortcut.error": "{accelerator} kann nicht verwendet werden: ungültige Kombination oder bereits belegt."
+  "shortcut.error": "{accelerator} kann nicht verwendet werden: ungültige Kombination oder bereits belegt.",
+
+  "external.message": "„{site}“ möchte einen „{scheme}:“-Link mit einer anderen Anwendung öffnen",
+  "external.messageNoSite": "Eine Seite möchte einen „{scheme}:“-Link mit einer anderen Anwendung öffnen",
+  "external.detail": "Öffne ihn nur, wenn du der Website vertraust und ihn erwartet hast: Der Link startet ein Programm auf deinem Computer.",
+  "external.open": "Öffnen",
+  "external.cancel": "Abbrechen",
+  "popup.notSecure": "Nicht sicher",
+  "download.save": "Speichern…",
+  "download.cancel": "Abbrechen",
+  "download.message": "„{site}“ möchte „{file}“ herunterladen",
+  "download.messageNoSite": "Eine Seite möchte „{file}“ herunterladen",
+  "download.detail": "Speichere sie nur, wenn du sie erwartet hast. Danach wählst du den Ort.",
+  "download.detailRunnable": "Diese Art von Datei kann ein Programm auf deinem Computer starten: Speichere sie nur, wenn du dieser Website vertraust und sie erwartet hast."
 }

@@ -216,5 +216,18 @@
   "shortcut.press": "Appuyez sur la nouvelle combinaison (Échap pour annuler).",
   "shortcut.updated": "Raccourci mis à jour.",
   "shortcut.needModifier": "Utilisez une touche de fonction (F1–F24) ou une combinaison avec Ctrl, Alt, Maj ou {meta}.",
-  "shortcut.error": "Impossible d'utiliser {accelerator} : combinaison non valide ou déjà utilisée."
+  "shortcut.error": "Impossible d'utiliser {accelerator} : combinaison non valide ou déjà utilisée.",
+
+  "external.message": "« {site} » veut ouvrir un lien « {scheme}: » avec une autre application",
+  "external.messageNoSite": "Une page veut ouvrir un lien « {scheme}: » avec une autre application",
+  "external.detail": "Ouvrez-le seulement si vous faites confiance au site et vous l'attendiez : le lien lance un programme sur votre ordinateur.",
+  "external.open": "Ouvrir",
+  "external.cancel": "Annuler",
+  "popup.notSecure": "Non sécurisé",
+  "download.save": "Enregistrer…",
+  "download.cancel": "Annuler",
+  "download.message": "« {site} » veut télécharger « {file} »",
+  "download.messageNoSite": "Une page veut télécharger « {file} »",
+  "download.detail": "Enregistrez-le seulement si vous vous y attendiez. Vous choisirez ensuite l'emplacement.",
+  "download.detailRunnable": "Ce type de fichier peut lancer un programme sur votre ordinateur : enregistrez-le seulement si vous faites confiance à ce site et vous vous y attendiez."
 }

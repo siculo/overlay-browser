@@ -161,6 +161,8 @@ Interface texts live in `locales/`, one JSON file per language (the file name is
 
 The Microsoft Store listing (texts, screenshots, privacy policy) and how to submit a version are in [`store/`](store/README.md).
 
+Run from the sources, the app keeps its data (lists, settings, logins) in its own folder, `overlay-browser-dev` next to the packaged app's one: created the first time with a copy of the packaged app's lists and settings, then independent. Logins are not copied: the packages encrypt the cookies, which `npm start` cannot read. The two can run at the same time: give the development one another shortcut in its Settings, or both open and close together.
+
 In IntelliJ, the *Electron (npm start)* and *Electron (debug main)* run configurations are available in the `.run/` folder.
 
 ## License

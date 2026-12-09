@@ -8,7 +8,7 @@ Electron app for Windows, Linux (X11) and macOS: an overlay browser, always on t
 - Commit messages are written in English.
 - A change of behavior comes with its test (see [Tests](#tests)).
 - `main.js` contains no OS-specific code: everything that depends on the OS goes through `platform/`.
-- Pure logic is kept out of `main.js` and `index.html` so that it can be unit tested. New modules must be added to `build.files` in `package.json`.
+- Pure logic is kept out of `main.js` and the overlay page (`index.html`, `index.js`) so that it can be unit tested. New modules must be added to `build.files` in `package.json`.
 - Preferences format: raise `PREFS_VERSION`, with a conversion in `loadPrefs`, when `prefs.json` changes in a way older versions cannot read.
 - UI texts go in `locales/*.json`, in every language.
 - The diagnostic log never contains the keys pressed nor anything about the browsing (no addresses, page titles or domains).
@@ -37,13 +37,13 @@ Read the relevant document when the task needs it, not up front:
 
 | Path | Content |
 | --- | --- |
-| `main.js` | Main process: window, preferences, tray, shortcut, popups, updates, context menu, Client Hints, diagnostic log, IPC handlers. |
-| `index.html` | The overlay page (renderer): Home, site lists, tabs with one `<webview>` per site, Browse tab, Settings. |
+| `main.js` | Main process: window, preferences, tray, shortcut, popups, updates, context menu, permissions of the site pages, Client Hints, diagnostic log, IPC handlers. |
+| `index.html`, `index.js`, `index.css` | The overlay page (renderer): Home, site lists, tabs with one `<webview>` per site, Browse tab, Settings. Markup, script and style in separate files: the page's Content-Security-Policy allows no inline scripts or styles. |
 | `preload.js` | IPC bridge between the page and the main process (`window.overlay`). |
 | `chrome-hints.js` | Session preload of the site pages (Chrome's Client Hints, for the Google login). |
 | `platform/` | One module per OS behind a common interface. |
 | `bookmarks.js` | Bookmark import (read-only) and export. |
-| `urls.js`, `settings.js`, `versions.js`, `accelerator.js`, `context-menu.js` | Pure logic modules, unit tested. |
+| `urls.js`, `settings.js`, `versions.js`, `accelerator.js`, `context-menu.js`, `permissions.js`, `data-dir.js`, `downloads.js` | Pure logic modules, unit tested. |
 | `locales/*.json` | UI texts, one file per language. |
 | `lists/` | Predefined lists shipped with the app (disabled for now). |
 | `assets/` | Tray icons, logo. |
@@ -64,7 +64,7 @@ Read the relevant document when the task needs it, not up front:
 ## Tests
 
 - `npm test`: unit tests with `node:test` (`test/unit/`) and UI tests with Playwright on the real app (`test/e2e/`). Details in `test/README.md`.
-- A JavaScript error in the overlay page fails any UI test.
+- A JavaScript error in the overlay page, or a violation of its Content-Security-Policy, fails any UI test.
 - They run on Windows, Linux (xvfb) and macOS by `.github/workflows/test.yml` at every push.
 
 ## Build

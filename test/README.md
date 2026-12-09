@@ -39,7 +39,8 @@ like a web page. `helpers.js`:
   (reached from the main process: Playwright does not see webviews as pages).
 - `o.savedPrefs()`: `prefs.json` as on disk.
 - `o.close({ keepDir })`: closes the app (and removes its folder unless
-  `keepDir`); a JavaScript error in the overlay page fails the test there.
+  `keepDir`); a JavaScript error in the overlay page, or a violation of its
+  Content-Security-Policy, fails the test there.
 - `startServer()`: local web server with test pages (`/<name>` has the
   title `<name>`, `?blank=` a `target=_blank` link, `?open=` a
   `window.open` button, a favicon): tests never use the network, except
@@ -55,6 +56,13 @@ like a web page. `helpers.js`:
 - `focus.spec.js` needs a window manager that moves the focus between
   windows: skipped on the Linux runner (xvfb has none).
 
+In test mode Chromium has a fake camera and microphone, so that a site's request reaches the permission handler also on machines without them.
+
+The Electron fuses exist only in the packages: `npm run check:fuses` checks
+those built in `dist/` against `package.json` (run by the release workflow),
+its comparison is unit tested (`check-fuses.test.js`).
+
 Not covered (needs a real system): the global shortcut and the keyboard
 hook in a game, focus given back to the game, the foreground app detection
-itself (`platform/*`), edge snapping, the tray icon, the Google login.
+itself (`platform/*`), edge snapping, the tray icon, the Google login, a
+link to another application actually opened after the confirmation.
