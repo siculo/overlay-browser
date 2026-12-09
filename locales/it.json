@@ -216,5 +216,11 @@
   "shortcut.press": "Premi la nuova combinazione (Esc per annullare).",
   "shortcut.updated": "Scorciatoia aggiornata.",
   "shortcut.needModifier": "Usa un tasto funzione (F1–F24) o una combinazione con Ctrl, Alt, Shift o {meta}.",
-  "shortcut.error": "Impossibile usare {accelerator}: combinazione non valida o già in uso."
+  "shortcut.error": "Impossibile usare {accelerator}: combinazione non valida o già in uso.",
+
+  "external.message": "“{site}” vuole aprire un link “{scheme}:” con un'altra applicazione",
+  "external.messageNoSite": "Una pagina vuole aprire un link “{scheme}:” con un'altra applicazione",
+  "external.detail": "Aprilo solo se ti fidi del sito e te lo aspettavi: il link avvia un programma sul tuo computer.",
+  "external.open": "Apri",
+  "external.cancel": "Annulla"
 }

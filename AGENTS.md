@@ -37,13 +37,13 @@ Read the relevant document when the task needs it, not up front:
 
 | Path | Content |
 | --- | --- |
-| `main.js` | Main process: window, preferences, tray, shortcut, popups, updates, context menu, Client Hints, diagnostic log, IPC handlers. |
+| `main.js` | Main process: window, preferences, tray, shortcut, popups, updates, context menu, permissions of the site pages, Client Hints, diagnostic log, IPC handlers. |
 | `index.html` | The overlay page (renderer): Home, site lists, tabs with one `<webview>` per site, Browse tab, Settings. |
 | `preload.js` | IPC bridge between the page and the main process (`window.overlay`). |
 | `chrome-hints.js` | Session preload of the site pages (Chrome's Client Hints, for the Google login). |
 | `platform/` | One module per OS behind a common interface. |
 | `bookmarks.js` | Bookmark import (read-only) and export. |
-| `urls.js`, `settings.js`, `versions.js`, `accelerator.js`, `context-menu.js` | Pure logic modules, unit tested. |
+| `urls.js`, `settings.js`, `versions.js`, `accelerator.js`, `context-menu.js`, `permissions.js` | Pure logic modules, unit tested. |
 | `locales/*.json` | UI texts, one file per language. |
 | `lists/` | Predefined lists shipped with the app (disabled for now). |
 | `assets/` | Tray icons, logo. |

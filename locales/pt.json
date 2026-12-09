@@ -216,5 +216,11 @@
   "shortcut.press": "Pressione a nova combinação (Esc para cancelar).",
   "shortcut.updated": "Atalho atualizado.",
   "shortcut.needModifier": "Use uma tecla de função (F1–F24) ou uma combinação com Ctrl, Alt, Shift ou {meta}.",
-  "shortcut.error": "Não é possível usar {accelerator}: combinação inválida ou já em uso."
+  "shortcut.error": "Não é possível usar {accelerator}: combinação inválida ou já em uso.",
+
+  "external.message": "“{site}” quer abrir um link “{scheme}:” com outro aplicativo",
+  "external.messageNoSite": "Uma página quer abrir um link “{scheme}:” com outro aplicativo",
+  "external.detail": "Abra-o somente se você confia no site e esperava por isso: o link inicia um programa no seu computador.",
+  "external.open": "Abrir",
+  "external.cancel": "Cancelar"
 }

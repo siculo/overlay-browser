@@ -2,7 +2,7 @@
 
 What each feature does and where it is implemented. The overall structure is in [architecture.md](architecture.md), the OS-dependent parts in [platforms.md](platforms.md), the diagnostic log in [diagnostics.md](diagnostics.md).
 
-Contents: [Window, shortcut and tray](#window-shortcut-and-tray) · [Site lists](#site-lists) · [Home](#home) · [Site tabs](#site-tabs) · [Browse tab](#browse-tab-free-browsing) · [Page menu](#page-menu-) · [Site popups and new tabs](#site-popups-and-new-tabs) · [Context menu](#context-menu) · [Unloading of unused pages and memory](#unloading-of-unused-pages-and-memory) · [Settings page](#settings-page) · [Bookmarks](#bookmarks-import-and-export) · [Predefined lists](#predefined-lists) · [Update checks](#update-checks) · [Google login](#google-login-user-agent-and-client-hints)
+Contents: [Window, shortcut and tray](#window-shortcut-and-tray) · [Site lists](#site-lists) · [Home](#home) · [Site tabs](#site-tabs) · [Browse tab](#browse-tab-free-browsing) · [Page menu](#page-menu-) · [Site popups and new tabs](#site-popups-and-new-tabs) · [Context menu](#context-menu) · [Permissions and links to other applications](#permissions-and-links-to-other-applications) · [Unloading of unused pages and memory](#unloading-of-unused-pages-and-memory) · [Settings page](#settings-page) · [Bookmarks](#bookmarks-import-and-export) · [Predefined lists](#predefined-lists) · [Update checks](#update-checks) · [Google login](#google-login-user-agent-and-client-hints)
 
 ## Window, shortcut and tray
 
@@ -53,7 +53,7 @@ Contents: [Window, shortcut and tray](#window-shortcut-and-tray) · [Site lists]
 - What a browser opens in a tab (`target=_blank` links, `window.open` without window features, Ctrl/middle click: `disposition` `foreground-tab`/`background-tab`) is denied and sent to the page (`site:open`), which shows it in the current list's tab of the same site (same host; the opener's tab first) or asks whether to add it as a new site (`openSiteUrl`).
 - Explicit windows (`window.open` with features: logins such as "Continue with Google", which need `window.opener`) open as child windows of the overlay, always on top.
 - For the hide on blur the overlay and its popups count as one window (focus moving between them is not a blur, `overlayFocused`); the popups are hidden and shown again with the overlay (`hiddenPopups`); when one closes the overlay takes the focus back.
-- While the system file dialog for bookmarks is open the overlay does not hide on blur (`fileDialogOpen`).
+- While a system dialog is open (bookmark files, confirmation of a link to another application) the overlay does not hide on blur (`dialogOpen`, `withDialog`).
 
 ## Context menu
 
@@ -64,7 +64,14 @@ Contents: [Window, shortcut and tray](#window-shortcut-and-tray) · [Site lists]
 - On a link of the site pages, first Open link in new tab (http(s) only; `site:openNew`: the page asks whether to add it as a new tab of the current list, after the tab it comes from, and does nothing if refused; a tab already on that address is shown instead, `openLinkInNewTab`) and Copy link.
 - On an image (`mediaType`, `hasImageContents`): Copy image (`copyImageAt`), after the link items.
 
-## Unloading of unused pages and memory
+## Permissions and links to other applications
+
+Without a handler Electron grants every permission a page asks for. `setupPermissions` in `main.js` sets the handlers of the default session (site pages and their popups); the decisions are in `permissions.js`:
+
+- Granted: `fullscreen` (videos) and `clipboard-sanitized-write` (the sites' "copy" buttons).
+- Denied: everything else (camera, microphone, location, notifications, reading the clipboard, screen capture, MIDI, pointer and keyboard lock, file system, permissions unknown today). The synchronous checks (`setPermissionCheckHandler`, e.g. `navigator.permissions.query`) answer the same; devices (HID, USB, serial) are always denied (`setDevicePermissionHandler`).
+- Links to other applications (`openExternal`: `steam:`, `mailto:`…): a system dialog asks every time, naming the site and the link's scheme (`confirmExternalLink`; Cancel is the default). Never asked, always denied: files, network shares (`smb:` and similar, which on Windows can send the network credentials), Windows handlers abused to run code (`ms-msdt:`, `search-ms:`…), the schemes the overlay opens itself; also while the overlay is hidden or another confirmation is open.
+
 
 - Pages not in use, i.e. all but the active tab of the visible overlay (`win:visible` sent by `main.js`), are each closed after some minutes without use, whatever their list: 5–60, `settings.unloadAfter` (`sweepPages`). Until 1.0 there were two delays: the current list's `unloadCurrentAfter` is migrated to it.
 - Or by hand from the Settings page, memory section: first the app's own processes (interface, main process, GPU, other processes); then, set apart, the processes of the pages grouped by list, each group with its total and a "Close" for all its pages, closed at first, opened and closed by clicking its row like the lists on the Home (`memoryExpanded`); Browse and processes shared by pages of different lists as single rows; each part sorted by memory. "Close" on each page's row (pages sharing a process are closed together) and "Close all pages" (`closePages`).

@@ -57,4 +57,5 @@ like a web page. `helpers.js`:
 
 Not covered (needs a real system): the global shortcut and the keyboard
 hook in a game, focus given back to the game, the foreground app detection
-itself (`platform/*`), edge snapping, the tray icon, the Google login.
+itself (`platform/*`), edge snapping, the tray icon, the Google login, a
+link to another application actually opened after the confirmation.

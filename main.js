@@ -7,6 +7,7 @@ const { OPACITY_RANGE, UNLOAD_RANGE, isValidSetting, loadSettings } = require('.
 const { newestRelease } = require('./versions');
 const { parseAccelerator, acceleratorLabel } = require('./accelerator');
 const { contextMenuItems } = require('./context-menu');
+const { permissionDecision, permissionGranted, linkScheme, requestingHost } = require('./permissions');
 
 platform.configureApp(app);
 
@@ -492,7 +493,7 @@ function onOverlayBlur(blurred) {
 
 // `blurred`: the window that lost the focus, the one to give it back to.
 function hideOnBlur(blurred) {
-  if (!prefs.settings.hideOnBlur || !win.isVisible() || overlayFocused() || fileDialogOpen) return;
+  if (!prefs.settings.hideOnBlur || !win.isVisible() || overlayFocused() || dialogOpen) return;
   let owns = null;
   try {
     owns = platform.ownsForeground(win);
@@ -831,6 +832,65 @@ function setupClientHints() {
   });
 }
 
+// ---------- permissions ----------
+//
+// Without a handler Electron grants every permission asked by a page. The
+// site pages and their popups (the shared default session) get only
+// fullscreen and writing to the clipboard; a link to another application
+// (steam:, mailto:...) opens after the user confirms it, every time, and
+// never for files and network shares; everything else is denied, devices
+// (HID, USB, serial) included. Which permissions: permissions.js.
+
+// One confirmation at a time: a page that keeps opening links gets the
+// others denied instead of a series of dialogs.
+let externalConfirmOpen = false;
+
+async function confirmExternalLink(contents, details) {
+  // Not while the overlay is hidden: the user would not know which page asks.
+  if (externalConfirmOpen || !win.isVisible()) {
+    log('external link: denied (overlay hidden or confirmation already open)');
+    return false;
+  }
+  externalConfirmOpen = true;
+  try {
+    const host = contents?.hostWebContents || contents;
+    const parent = (host && BrowserWindow.fromWebContents(host)) || win;
+    const site = requestingHost(details.requestingUrl);
+    const scheme = linkScheme(details.externalURL);
+    const { response } = await withDialog(() => dialog.showMessageBox(parent, {
+      type: 'question',
+      buttons: [t('external.open'), t('external.cancel')],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+      message: site ? t('external.message', { site, scheme }) : t('external.messageNoSite', { scheme }),
+      detail: t('external.detail'),
+    }));
+    log(`external link: ${response === 0 ? 'opened' : 'cancelled'}`);
+    return response === 0;
+  } catch (err) {
+    logError(`external link: ERROR in the confirmation: ${err?.stack || err}`);
+    return false;
+  } finally {
+    externalConfirmOpen = false;
+  }
+}
+
+function setupPermissions() {
+  const ses = session.defaultSession;
+  ses.setPermissionRequestHandler((contents, permission, callback, details) => {
+    const decision = permissionDecision(permission, details);
+    if (decision === 'ask') {
+      confirmExternalLink(contents, details).then(callback);
+      return;
+    }
+    if (decision === 'deny') log(`permission: ${permission} denied`);
+    callback(decision === 'allow');
+  });
+  ses.setPermissionCheckHandler((_contents, permission) => permissionGranted(permission));
+  ses.setDevicePermissionHandler(() => false);
+}
+
 // ---------- IPC ----------
 
 ipcMain.handle('state:load', () => ({
@@ -1158,22 +1218,23 @@ ipcMain.handle('bookmarks:read', (_e, id) => {
   }
 });
 
-// While a file dialog is open the overlay has no focus, but must not hide
+// While a dialog of the system is open (file dialogs, confirmation of a
+// link to another application) the overlay has no focus, but must not hide
 // (see hideOnBlur); when it closes the overlay takes the focus back.
-let fileDialogOpen = false;
+let dialogOpen = false;
 
-async function withFileDialog(show) {
-  fileDialogOpen = true;
+async function withDialog(show) {
+  dialogOpen = true;
   try {
     return await show();
   } finally {
-    fileDialogOpen = false;
+    dialogOpen = false;
     if (win.isVisible()) win.focus();
   }
 }
 
 ipcMain.handle('bookmarks:file', async () => {
-  const result = await withFileDialog(() => dialog.showOpenDialog(win, {
+  const result = await withDialog(() => dialog.showOpenDialog(win, {
     properties: ['openFile'],
     filters: [
       { name: t('bookmarks.fileFilter'), extensions: ['html', 'htm'] },
@@ -1203,7 +1264,7 @@ ipcMain.handle('bookmarks:export', async (_e, folders) => {
   if (!html) return { error: true };
   const d = new Date();
   const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  const result = await withFileDialog(() => dialog.showSaveDialog(win, {
+  const result = await withDialog(() => dialog.showSaveDialog(win, {
     defaultPath: path.join(app.getPath('documents'), `overlay-browser-bookmarks-${date}.html`),
     filters: [{ name: t('bookmarks.fileFilter'), extensions: ['html'] }],
   }));
@@ -1242,6 +1303,7 @@ if (!app.requestSingleInstanceLock()) {
 function start() {
   prefs = loadPrefs();
   setupClientHints();
+  setupPermissions();
   log('verbose log on');   // with the verbose log, the session line is written at startup
 
   win = new BrowserWindow({

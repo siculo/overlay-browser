@@ -43,6 +43,7 @@
       "versions.js",
       "accelerator.js",
       "context-menu.js",
+      "permissions.js",
       "platform/**/*",
       "index.html",
       "locales/**/*",

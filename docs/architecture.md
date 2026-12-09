@@ -40,7 +40,7 @@
 +------------+                                                      +--------------+
 ```
 
-- `index.html` loads `urls.js` and `accelerator.js`. `main.js` uses `settings.js`, `versions.js`, `accelerator.js`, and `context-menu.js`.
+- `index.html` loads `urls.js` and `accelerator.js`. `main.js` uses `settings.js`, `versions.js`, `accelerator.js`, `context-menu.js`, and `permissions.js`.
 - `platform/index.js` selects the adapter. The adapters build on `generic.js`, call native APIs through `koffi`, and use `hosted.js` to identify applications such as Minecraft Java Edition. The Linux adapter also uses `desktop-entries.js`.
 - `main.js` gets browser profile paths from the adapter and passes them to `bookmarks.js`, which reads bookmarks and handles HTML import and export.
 - Electron loads `index.html` and its bridge in the overlay’s `BrowserWindow`. `chrome-hints.js` is a separate session preload that exposes Client Hints to web pages.
@@ -49,7 +49,7 @@ References · [Window and startup](../main.js#L1244) · [IPC bridge](../preload.
 
 ## Processes and IPC
 
-- **Main process** (`main.js`): the overlay window, preferences, tray, global shortcut and keyboard hook, site popups, update checks, context menu, Client Hints, cookies, favicon download, bookmark sources and files, diagnostic log, memory measurement. It contains no OS-specific code: everything that depends on the OS goes through `platform/`.
+- **Main process** (`main.js`): the overlay window, preferences, tray, global shortcut and keyboard hook, site popups, update checks, context menu, permissions of the site pages, Client Hints, cookies, favicon download, bookmark sources and files, diagnostic log, memory measurement. It contains no OS-specific code: everything that depends on the OS goes through `platform/`.
 - **Overlay page** (`index.html`): all the UI and the state of lists and tabs; each site page is a `<webview allowpopups>`.
 - **Bridge** (`preload.js`): exposes `window.overlay` to the page and carries the IPC channels between the two.
 - **Site pages**: run in the shared default session, with the `chrome-hints.js` session preload run in the page's world.
@@ -121,6 +121,7 @@ Kept out of `main.js` and `index.html` so that they can be unit tested:
 - `versions.js`: `parseVersion`, `compareVersions`, `newestRelease` (which GitHub release is offered).
 - `accelerator.js`: `parseAccelerator` (the shortcut as the keyboard hook sees it); `acceleratorLabel` (as it is shown: Settings page, tray tooltip, messages, with the Super key named as on each OS, Win/Cmd/Super, the saved value unchanged); also loaded by `index.html` as `OverlayAccelerator`.
 - `context-menu.js`: `contextMenuItems`, which items the context menu has, turned into the menu by `main.js`.
+- `permissions.js`: `permissionDecision` (allow, deny or ask the user, for the permissions asked by the site pages), `permissionGranted` (the synchronous checks), `linkScheme` and `requestingHost` (shown in the confirmation of a link to another application).
 
 New modules must be added to `build.files` in `package.json`.
 

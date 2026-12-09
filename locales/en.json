@@ -216,5 +216,11 @@
   "shortcut.press": "Press the new combination (Esc to cancel).",
   "shortcut.updated": "Shortcut updated.",
   "shortcut.needModifier": "Use a function key (F1–F24) or a combination with Ctrl, Alt, Shift or {meta}.",
-  "shortcut.error": "Cannot use {accelerator}: invalid combination or already in use."
+  "shortcut.error": "Cannot use {accelerator}: invalid combination or already in use.",
+
+  "external.message": "“{site}” wants to open a “{scheme}:” link with another application",
+  "external.messageNoSite": "A page wants to open a “{scheme}:” link with another application",
+  "external.detail": "Open it only if you trust this site and expected it: the link starts a program on your computer.",
+  "external.open": "Open",
+  "external.cancel": "Cancel"
 }
