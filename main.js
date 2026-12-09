@@ -61,14 +61,6 @@ const TEST_DIR = process.env.OVERLAY_TEST_DIR || null;
 // them): a request from a site reaches the permission handler on any
 // machine, also without such devices (the CI's).
 if (TEST_DIR) app.commandLine.appendSwitch('use-fake-device-for-media-stream');
-// And, as Playwright does for Chrome, the overlay is never treated as
-// hidden or covered: on macOS Chromium can throttle such a window, and the
-// clicks and keys sent by the tests were sometimes lost.
-if (TEST_DIR) {
-  for (const s of ['disable-backgrounding-occluded-windows', 'disable-renderer-backgrounding', 'disable-background-timer-throttling']) {
-    app.commandLine.appendSwitch(s);
-  }
-}
 
 // Fixed data folder: without this line the packaged app would use the
 // productName ("Overlay Browser") and would not find the existing
