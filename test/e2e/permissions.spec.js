@@ -50,6 +50,7 @@ test('a site gets no notifications, location, camera or microphone', async () =>
   }));
   expect(result).toEqual({ notification: 'denied', geolocation: 'denied', camera: 'denied', position: 1, media: 'NotAllowedError' });
   await expect.poll(logText).toContain('permission: geolocation denied');
+  await expect.poll(logText).toContain('permission: media denied');
 });
 
 test('a link to another application asks the user first, showing the site', async () => {

@@ -55,6 +55,11 @@ function applyOpacity() {
 // opened over is set by the test (see global.overlayTest at the end).
 const TEST_DIR = process.env.OVERLAY_TEST_DIR || null;
 
+// In the tests a fake camera and microphone (no permission granted by
+// them): a request from a site reaches the permission handler on any
+// machine, also without such devices (the CI's).
+if (TEST_DIR) app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+
 // Fixed data folder: without this line the packaged app would use the
 // productName ("Overlay Browser") and would not find the existing
 // preferences. Run from the sources, a folder of its own, started from the
