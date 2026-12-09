@@ -1,5 +1,6 @@
 const { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, screen, session, shell, Tray, webContents } = require('electron');
 const fs = require('fs');
+const { pathToFileURL } = require('url');
 const path = require('path');
 const platform = require('./platform');
 const bookmarks = require('./bookmarks');
@@ -892,8 +893,45 @@ function setupPermissions() {
 }
 
 // ---------- IPC ----------
+//
+// Only the overlay's own page may use the channels: the main frame of the
+// window's webContents, on index.html. The bridge (preload.js) exists only
+// there, but if the window ever showed another page, or a page got the
+// bridge some other way, that page must not reach the preferences, the
+// bookmarks or the cookies. A refused message is an error: it must never
+// happen. The window never navigates either (see 'overlay window').
 
-ipcMain.handle('state:load', () => ({
+const OVERLAY_URL = pathToFileURL(path.join(__dirname, 'index.html')).href;
+
+function fromOverlay(event) {
+  const frame = event.senderFrame;
+  return !!win && !win.isDestroyed() && event.sender === win.webContents &&
+    !!frame && frame === event.sender.mainFrame && frame.url.split('#')[0] === OVERLAY_URL;
+}
+
+function refused(channel) {
+  logError(`ipc: ${channel} refused, not from the overlay page`);
+}
+
+// ipcMain.handle / ipcMain.on for the overlay page only.
+function handle(channel, listener) {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (!fromOverlay(event)) {
+      refused(channel);
+      throw new Error(`${channel}: refused`);
+    }
+    return listener(event, ...args);
+  });
+}
+function on(channel, listener) {
+  ipcMain.on(channel, (event, ...args) => {
+    if (!fromOverlay(event)) return refused(channel);
+    listener(event, ...args);
+  });
+}
+
+
+handle('state:load', () => ({
   lists: prefs.lists,
   pinnedList: prefs.pinnedList,
   presetsApplied: prefs.presetsApplied,
@@ -917,7 +955,7 @@ ipcMain.handle('state:load', () => ({
   updates: UPDATES_ENABLED,    // false: no check for new versions, the option is hidden
   update: updateState(),       // newer version to tell about, or null
 }));
-ipcMain.handle('settings:set', (_e, key, value) => setSetting(key, value));
+handle('settings:set', (_e, key, value) => setSetting(key, value));
 // From the page (settings:set) or the tray menu (hideOnBlur).
 function setSetting(key, value) {
   if (!isValidSetting(key, value, isLanguageSetting)) return;
@@ -972,12 +1010,12 @@ const ABOUT_LINKS = {
   release: () => `${REPO_URL}/releases/tag/v${app.getVersion()}`,
   license: () => `${REPO_URL}/blob/main/LICENSE`,
 };
-ipcMain.handle('about:open', (_e, link) => {
+handle('about:open', (_e, link) => {
   if (!Object.hasOwn(ABOUT_LINKS, link)) return;
   log(`ui: about: ${link} link opened`);
   if (!TEST_DIR) shell.openExternal(ABOUT_LINKS[link]());
 });
-ipcMain.handle('about:copy', () => {
+handle('about:copy', () => {
   clipboard.writeText(aboutText());
   log('ui: about: information copied');
 });
@@ -1036,12 +1074,12 @@ function startUpdateChecks() {
   setInterval(() => { if (Date.now() - lastUpdateCheck >= UPDATE_INTERVAL) checkForUpdate(); }, 600000);
 }
 
-ipcMain.handle('update:open', () => {
+handle('update:open', () => {
   if (!availableUpdate) return;
   log(`ui: update ${availableUpdate.version} opened`);
   shell.openExternal(availableUpdate.url);
 });
-ipcMain.handle('update:dismiss', () => {
+handle('update:dismiss', () => {
   if (!availableUpdate) return;
   log(`ui: update ${availableUpdate.version} notice closed`);
   prefs.updateDismissed = availableUpdate.version;
@@ -1051,12 +1089,12 @@ ipcMain.handle('update:dismiss', () => {
 // Shows overlay.log in the file manager (created empty if missing), e.g. to send it.
 // User actions in the page (tabs, sites, lists...), see logAction in
 // index.html. Only with the verbose log.
-ipcMain.on('log:action', (_e, msg) => {
+on('log:action', (_e, msg) => {
   if (typeof msg === 'string' && msg) log(`ui: ${msg.slice(0, 300)}`);
 });
 // Empties overlay.log. The next line writes the session line and the
 // settings again (see writeLog), so the log never starts without them.
-ipcMain.handle('log:clear', () => {
+handle('log:clear', () => {
   try {
     fs.writeFileSync(logFile(), '');
   } catch (err) {
@@ -1067,7 +1105,7 @@ ipcMain.handle('log:clear', () => {
   log('ui: log emptied');
   return true;
 });
-ipcMain.handle('log:show', () => {
+handle('log:show', () => {
   try { fs.appendFileSync(logFile(), ''); } catch { /* shown anyway */ }
   shell.showItemInFolder(logFile());
 });
@@ -1077,7 +1115,7 @@ ipcMain.handle('log:show', () => {
 // of its parent domains (sent to the page as well, e.g. ".example.com" for
 // "wiki.example.com"). Returns how many were removed.
 const DOMAIN_RE = /^(?=.{1,253}$)[a-z0-9-]+(\.[a-z0-9-]+)*$|^\[[0-9a-f:.]+\]$/i;
-ipcMain.handle('cookies:clear', async (_e, domain) => {
+handle('cookies:clear', async (_e, domain) => {
   if (typeof domain !== 'string' || !DOMAIN_RE.test(domain)) return 0;
   domain = domain.toLowerCase();
   const related = (d) => d === domain || d.endsWith(`.${domain}`) || domain.endsWith(`.${d}`);
@@ -1096,7 +1134,7 @@ ipcMain.handle('cookies:clear', async (_e, domain) => {
   }
   return removed;
 });
-ipcMain.handle('memory:get', () => {
+handle('memory:get', () => {
   const metrics = app.getAppMetrics();
   const { kind, bytes } = platform.memoryUsage(metrics);
   const contents = new Map();   // pid -> webContents ids
@@ -1131,11 +1169,11 @@ function memoryForLog() {
 }
 // Pages loaded and closed (see logMemory in index.html), with the memory
 // after the change. Only with the verbose log: measuring has a cost.
-ipcMain.on('log:memory', (_e, msg) => {
+on('log:memory', (_e, msg) => {
   if (verboseLog() && typeof msg === 'string' && msg) log(`memory: ${msg.slice(0, 300)}; ${memoryForLog()}`);
 });
 // Changes the language and returns the new messages for the page.
-ipcMain.handle('language:set', (_e, language) => {
+handle('language:set', (_e, language) => {
   if (!isLanguageSetting(language)) return i18nState();
   log(`ui: setting language=${JSON.stringify(language)}`);
   prefs.settings.language = language;
@@ -1143,23 +1181,23 @@ ipcMain.handle('language:set', (_e, language) => {
   updateTray();
   return i18nState();
 });
-ipcMain.handle('lists:save', (_e, lists) => {
+handle('lists:save', (_e, lists) => {
   if (!Array.isArray(lists)) return;
   prefs.lists = lists;
   savePrefs();
 });
-ipcMain.handle('lists:pin', (_e, id) => {
+handle('lists:pin', (_e, id) => {
   prefs.pinnedList = typeof id === 'string' ? id : null;
   savePrefs();
 });
-ipcMain.handle('presets:find', (_e, exe) => (typeof exe === 'string' && exe ? findPreset(exe.toLowerCase()) : null));
-ipcMain.handle('presets:applied', (_e, exe) => {
+handle('presets:find', (_e, exe) => (typeof exe === 'string' && exe ? findPreset(exe.toLowerCase()) : null));
+handle('presets:applied', (_e, exe) => {
   if (typeof exe !== 'string' || !exe || prefs.presetsApplied.includes(exe)) return;
   prefs.presetsApplied.push(exe);
   savePrefs();
 });
-ipcMain.handle('site:title', (_e, url) => fetchTitle(url));
-ipcMain.handle('site:icon', (_e, url) => fetchIcon(url));
+handle('site:title', (_e, url) => fetchTitle(url));
+handle('site:icon', (_e, url) => fetchIcon(url));
 
 // ---------- bookmark import ----------
 //
@@ -1184,7 +1222,7 @@ function bookmarkStores() {
   }
   return platform.bookmarkStores();
 }
-ipcMain.handle('bookmarks:sources', () => {
+handle('bookmarks:sources', () => {
   let denied = [];
   try {
     ({ sources: bookmarkSources, denied } = bookmarks.listSources(bookmarkStores()));
@@ -1201,7 +1239,7 @@ ipcMain.handle('bookmarks:sources', () => {
     last: bookmarkSources.find((s) => s.file === prefs.bookmarkSource)?.id ?? null,
   };
 });
-ipcMain.handle('bookmarks:read', (_e, id) => {
+handle('bookmarks:read', (_e, id) => {
   const source = bookmarkSources.find((s) => s.id === id);
   if (!source) return { error: true };
   if (prefs.bookmarkSource !== source.file) {
@@ -1233,7 +1271,7 @@ async function withDialog(show) {
   }
 }
 
-ipcMain.handle('bookmarks:file', async () => {
+handle('bookmarks:file', async () => {
   const result = await withDialog(() => dialog.showOpenDialog(win, {
     properties: ['openFile'],
     filters: [
@@ -1259,7 +1297,7 @@ ipcMain.handle('bookmarks:file', async () => {
 // Export: the folders chosen by the page ([{ title, sites: [{ title, url }] }])
 // saved as an HTML bookmark file where the user chooses. Returns null if
 // the save dialog is cancelled.
-ipcMain.handle('bookmarks:export', async (_e, folders) => {
+handle('bookmarks:export', async (_e, folders) => {
   const html = bookmarks.toHtml(folders);
   if (!html) return { error: true };
   const d = new Date();
@@ -1279,15 +1317,34 @@ ipcMain.handle('bookmarks:export', async (_e, folders) => {
     return { error: true };
   }
 });
-ipcMain.handle('shortcut:set', (_e, accelerator) => setShortcut(String(accelerator)));
+handle('shortcut:set', (_e, accelerator) => setShortcut(String(accelerator)));
 // While the user records a new combination, the current one must be
 // suspended, otherwise pressing it would hide the window instead of capturing it.
-ipcMain.handle('shortcut:suspend', (_e, suspended) => {
+handle('shortcut:suspend', (_e, suspended) => {
   log(`ui: shortcut recording ${suspended ? 'started' : 'cancelled'}`);
   hookSuspended = !!suspended;
   globalShortcut.unregisterAll();
   if (!suspended && shortcut) tryRegister(shortcut);
 });
+
+// ---------- overlay window ----------
+//
+// The overlay's page has the bridge (preload.js) to the main process: the
+// window must never show anything else. It never navigates (a link or a
+// file dropped on it, a form, a script changing location: index.html is
+// loaded by loadFile, which is not a navigation of the page, and its "#"
+// links stay in the page) and opens no windows. The site pages are
+// <webview>s, with their own webContents, not affected.
+function protectOverlayWindow() {
+  win.webContents.on('will-navigate', (event) => {
+    event.preventDefault();
+    logError('overlay page: navigation blocked');
+  });
+  win.webContents.setWindowOpenHandler(() => {
+    logError('overlay page: new window blocked');
+    return { action: 'deny' };
+  });
+}
 
 // ---------- startup ----------
 
@@ -1321,6 +1378,7 @@ function start() {
     },
   });
   win.setAlwaysOnTop(true, ...platform.topLevel);
+  protectOverlayWindow();
   win.loadFile('index.html');
   win.on('blur', () => onOverlayBlur(win));
   trackBounds(win);

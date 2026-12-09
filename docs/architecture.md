@@ -67,6 +67,8 @@ IPC channels, grouped by subject:
 | About | `about:open`, `about:copy` |
 | Diagnostics and memory | `log:action`, `log:memory`, `log:show`, `log:clear`, `memory:get` |
 
+Every channel the page sends is registered with `handle` / `on` (in place of `ipcMain.handle` / `ipcMain.on`), which answer only the overlay's page (`fromOverlay`: the main frame of the window's webContents, on `index.html`); a message from anything else is refused and logged as an error.
+
 `main.js` sends the page the foreground app at every show (`app:foreground`), the visibility of the overlay (`win:visible`), the newer version (`update:available`) and the settings changed from the tray (`settings:changed`); the app version and the locale texts come with the initial state.
 
 ## Classes and Data Model

@@ -9,6 +9,7 @@ Contents: [Window, shortcut and tray](#window-shortcut-and-tray) · [Site lists]
 - Shown/hidden with a global shortcut (`platform.defaultShortcut`) or from the notification area icon.
 - Shortcut: globalShortcut + `uiohook-napi` keyboard hook, required in game (no hook on macOS, see [platforms.md](platforms.md)). The log records which source fired (hook/globalShortcut).
 - Tray menu: Show/Hide, Home, Settings, the "hide when it loses focus" option as a checkbox (`settings.hideOnBlur`, the same as on the Settings page, which is told of the change, `settings:changed`), Quit.
+- The window shows only the overlay's page, which has the bridge to the main process (`protectOverlayWindow`): it never navigates (`will-navigate` always prevented: a link or file dropped on it, a form, a script changing `location`; `index.html` is loaded by `loadFile`, its `#` links stay in the page) and opens no windows (`setWindowOpenHandler`). The site pages are `<webview>`s, not affected.
 - Opacity (`settings.opacity`): applied by the page via CSS when `state.platform.opacity === 'css'`, natively by `main.js` otherwise, hidden when `'none'`.
 
 ## Site lists

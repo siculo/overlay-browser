@@ -15,6 +15,8 @@ A change of what the app stores or sends over the network goes in `store/privacy
 
 Errors and crashes are always logged (`logError`), preceded once per session by the `session` line: start time, version, platform, and the current settings.
 
+Also always logged, since they must never happen: `overlay page: navigation blocked` and `overlay page: new window blocked` (the overlay's window asked to show something else), `ipc: <channel> refused, not from the overlay page` (an IPC message not sent by the overlay's page). Without the address.
+
 ## Detailed log
 
 With the detailed log (`settings.verboseLog`; Settings, Diagnostics section, with buttons to show the file, `log:show`, and to empty it, `log:clear`, after a confirmation), also what happens (`log`):
