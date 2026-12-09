@@ -223,5 +223,11 @@
   "external.detail": "Öffne ihn nur, wenn du der Website vertraust und ihn erwartet hast: Der Link startet ein Programm auf deinem Computer.",
   "external.open": "Öffnen",
   "external.cancel": "Abbrechen",
-  "popup.notSecure": "Nicht sicher"
+  "popup.notSecure": "Nicht sicher",
+  "download.save": "Speichern…",
+  "download.cancel": "Abbrechen",
+  "download.message": "„{site}“ möchte „{file}“ herunterladen",
+  "download.messageNoSite": "Eine Seite möchte „{file}“ herunterladen",
+  "download.detail": "Speichere sie nur, wenn du sie erwartet hast. Danach wählst du den Ort.",
+  "download.detailRunnable": "Diese Art von Datei kann ein Programm auf deinem Computer starten: Speichere sie nur, wenn du dieser Website vertraust und sie erwartet hast."
 }

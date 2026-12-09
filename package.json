@@ -47,6 +47,7 @@
       "context-menu.js",
       "permissions.js",
       "data-dir.js",
+      "downloads.js",
       "platform/**/*",
       "index.html",
       "index.js",

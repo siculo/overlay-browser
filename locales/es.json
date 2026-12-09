@@ -223,5 +223,11 @@
   "external.detail": "Ábrelo solo si confías en el sitio y lo esperabas: el enlace inicia un programa en tu ordenador.",
   "external.open": "Abrir",
   "external.cancel": "Cancelar",
-  "popup.notSecure": "No es seguro"
+  "popup.notSecure": "No es seguro",
+  "download.save": "Guardar…",
+  "download.cancel": "Cancelar",
+  "download.message": "“{site}” quiere descargar “{file}”",
+  "download.messageNoSite": "Una página quiere descargar “{file}”",
+  "download.detail": "Guárdalo solo si lo esperabas. Después eliges dónde.",
+  "download.detailRunnable": "Este tipo de archivo puede iniciar un programa en tu ordenador: guárdalo solo si confías en este sitio y lo esperabas."
 }

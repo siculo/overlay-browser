@@ -40,7 +40,7 @@
 +------------+                                                      +--------------+
 ```
 
-- `index.html` loads `urls.js`, `accelerator.js` and `index.js`. `main.js` uses `urls.js`, `settings.js`, `versions.js`, `accelerator.js`, `context-menu.js`, and `permissions.js`.
+- `index.html` loads `urls.js`, `accelerator.js` and `index.js`. `main.js` uses `urls.js`, `settings.js`, `versions.js`, `accelerator.js`, `context-menu.js`, `permissions.js` and `downloads.js`.
 - `platform/index.js` selects the adapter. The adapters build on `generic.js`, call native APIs through `koffi`, and use `hosted.js` to identify applications such as Minecraft Java Edition. The Linux adapter also uses `desktop-entries.js`.
 - `main.js` gets browser profile paths from the adapter and passes them to `bookmarks.js`, which reads bookmarks and handles HTML import and export.
 - Electron loads `index.html` and its bridge in the overlay’s `BrowserWindow`. `chrome-hints.js` is a separate session preload that exposes Client Hints to web pages.
@@ -123,6 +123,7 @@ Kept out of `main.js` and the overlay page so that they can be unit tested:
 - `settings.js`: `DEFAULT_SETTINGS`, ranges, `ACCENTS`, `SEARCH_ENGINES`, `isValidSetting`, `loadSettings`.
 - `versions.js`: `parseVersion`, `compareVersions`, `newestRelease` (which GitHub release is offered).
 - `accelerator.js`: `parseAccelerator` (the shortcut as the keyboard hook sees it); `acceleratorLabel` (as it is shown: Settings page, tray tooltip, messages, with the Super key named as on each OS, Win/Cmd/Super, the saved value unchanged); also loaded by `index.html` as `OverlayAccelerator`.
+- `downloads.js`: `shownFileName` (a downloaded file's name as the confirmation shows it), `isRunnableFile` (programs, scripts, installers and shortcuts, confirmed with a warning).
 - `data-dir.js`: `userDataDir` (the data folder of the packages, of the app run from the sources, of a test), `seedDevData` (the first development folder, from the packaged app's preferences).
 - `context-menu.js`: `contextMenuItems`, which items the context menu has, turned into the menu by `main.js`.
 - `permissions.js`: `permissionDecision` (allow, deny or ask the user, for the permissions asked by the site pages), `permissionGranted` (the synchronous checks), `linkScheme` and `requestingHost` (shown in the confirmation of a link to another application).

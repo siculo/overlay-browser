@@ -2,7 +2,7 @@
 
 What each feature does and where it is implemented. The overall structure is in [architecture.md](architecture.md), the OS-dependent parts in [platforms.md](platforms.md), the diagnostic log in [diagnostics.md](diagnostics.md).
 
-Contents: [Window, shortcut and tray](#window-shortcut-and-tray) · [Site lists](#site-lists) · [Home](#home) · [Site tabs](#site-tabs) · [Browse tab](#browse-tab-free-browsing) · [Page menu](#page-menu-) · [Site popups and new tabs](#site-popups-and-new-tabs) · [Context menu](#context-menu) · [Permissions and links to other applications](#permissions-and-links-to-other-applications) · [Unloading of unused pages and memory](#unloading-of-unused-pages-and-memory) · [Settings page](#settings-page) · [Bookmarks](#bookmarks-import-and-export) · [Predefined lists](#predefined-lists) · [Update checks](#update-checks) · [Google login](#google-login-user-agent-and-client-hints)
+Contents: [Window, shortcut and tray](#window-shortcut-and-tray) · [Site lists](#site-lists) · [Home](#home) · [Site tabs](#site-tabs) · [Browse tab](#browse-tab-free-browsing) · [Page menu](#page-menu-) · [Site popups and new tabs](#site-popups-and-new-tabs) · [Context menu](#context-menu) · [Permissions and links to other applications](#permissions-and-links-to-other-applications) · [Downloads](#downloads) · [Unloading of unused pages and memory](#unloading-of-unused-pages-and-memory) · [Settings page](#settings-page) · [Bookmarks](#bookmarks-import-and-export) · [Predefined lists](#predefined-lists) · [Update checks](#update-checks) · [Google login](#google-login-user-agent-and-client-hints)
 
 ## Window, shortcut and tray
 
@@ -78,6 +78,17 @@ Without a handler Electron grants every permission a page asks for. `setupPermis
 - Denied: everything else (camera, microphone, location, notifications, reading the clipboard, screen capture, MIDI, pointer and keyboard lock, file system, permissions unknown today). The synchronous checks (`setPermissionCheckHandler`, e.g. `navigator.permissions.query`) answer the same; devices (HID, USB, serial) are always denied (`setDevicePermissionHandler`).
 - Links to other applications (`openExternal`: `steam:`, `mailto:`…): a system dialog asks every time, naming the site and the link's scheme (`confirmExternalLink`; Cancel is the default). Never asked, always denied: files, network shares (`smb:` and similar, which on Windows can send the network credentials), Windows handlers abused to run code (`ms-msdt:`, `search-ms:`…), the schemes the overlay opens itself; also while the overlay is hidden or another confirmation is open.
 
+## Downloads
+
+Without a handler Electron saves what a page downloads after its own save dialog, which the overlay does not know about (it could hide on blur), with no sign of the site asking and no limit. `setupDownloads` in `main.js` handles `will-download` of the default session (site pages and their popups):
+
+- The download starts paused into `download-parts` in the data folder (Electron wants the file's path at once; the folder is emptied at each start).
+- A confirmation of the app names the site and the file (`shownFileName` in `downloads.js`: without control characters nor bidirectional overrides, which could disguise `photo\u202Egpj.exe` as `photoexe.jpg`; at most 100 characters, extension kept). Programs, scripts, installers and shortcuts of the three systems (`isRunnableFile`) get a warning (`download.detailRunnable`).
+- Then the system save dialog, in the Downloads folder with the file's name. Both are opened with `withDialog`: the overlay does not hide on blur meanwhile.
+- The download goes on, and the file moves to the chosen path when complete (copied when on another disk). Cancelled, denied or failed: the partial file is deleted.
+- One confirmation at a time and none while the overlay is hidden (`downloadConfirmOpen`): the others are denied, as for the links to other applications.
+
+## Unloading of unused pages and memory
 
 - Pages not in use, i.e. all but the active tab of the visible overlay (`win:visible` sent by `main.js`), are each closed after some minutes without use, whatever their list: 5–60, `settings.unloadAfter` (`sweepPages`). Until 1.0 there were two delays: the current list's `unloadCurrentAfter` is migrated to it.
 - Or by hand from the Settings page, memory section: first the app's own processes (interface, main process, GPU, other processes); then, set apart, the processes of the pages grouped by list, each group with its total and a "Close" for all its pages, closed at first, opened and closed by clicking its row like the lists on the Home (`memoryExpanded`); Browse and processes shared by pages of different lists as single rows; each part sorted by memory. "Close" on each page's row (pages sharing a process are closed together) and "Close all pages" (`closePages`).

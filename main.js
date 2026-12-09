@@ -11,6 +11,8 @@ const { contextMenuItems } = require('./context-menu');
 const { isLocalUrl, popupTitle } = require('./urls');
 const { userDataDir, seedDevData } = require('./data-dir');
 const { permissionDecision, permissionGranted, linkScheme, requestingHost } = require('./permissions');
+const { shownFileName, isRunnableFile } = require('./downloads');
+const crypto = require('crypto');
 
 platform.configureApp(app);
 
@@ -981,6 +983,103 @@ async function confirmExternalLink(contents, details) {
   }
 }
 
+// ---------- downloads ----------
+//
+// A file a site page downloads is saved only after the user confirms it,
+// in a confirmation of the app showing the site and the file's name (with a
+// warning for programs and scripts, downloads.js), then chooses where. Both
+// are the app's dialogs (withDialog: the overlay does not hide on blur
+// while they are open). Electron wants the file's path at once: the
+// download starts paused into downloadParts(), goes on once the user has
+// chosen, and the file moves there when complete. One confirmation at a
+// time, none while the overlay is hidden: the others are denied.
+const downloadParts = () => path.join(app.getPath('userData'), 'download-parts');
+let downloadConfirmOpen = false;
+
+async function askDownload(item, contents) {
+  if (downloadConfirmOpen || !win.isVisible()) {
+    log('download: denied (overlay hidden or confirmation already open)');
+    return null;
+  }
+  downloadConfirmOpen = true;
+  try {
+    const host = contents?.hostWebContents || contents;
+    const parent = (host && !host.isDestroyed() && BrowserWindow.fromWebContents(host)) || win;
+    const site = requestingHost(contents && !contents.isDestroyed() ? contents.getURL() : item.getURL());
+    const file = shownFileName(item.getFilename());
+    return await withDialog(async () => {
+      const { response } = await dialog.showMessageBox(parent, {
+        type: isRunnableFile(item.getFilename()) ? 'warning' : 'question',
+        buttons: [t('download.save'), t('download.cancel')],
+        defaultId: 1,
+        cancelId: 1,
+        noLink: true,
+        message: site ? t('download.message', { site, file }) : t('download.messageNoSite', { file }),
+        detail: t(isRunnableFile(item.getFilename()) ? 'download.detailRunnable' : 'download.detail'),
+      });
+      if (response !== 0) {
+        log('download: cancelled');
+        return null;
+      }
+      const { canceled, filePath } = await dialog.showSaveDialog(parent, {
+        defaultPath: path.join(app.getPath('downloads'), file),
+      });
+      if (canceled || !filePath) {
+        log('download: cancelled in the save dialog');
+        return null;
+      }
+      return filePath;
+    });
+  } catch (err) {
+    logError(`download: ERROR in the confirmation: ${err?.stack || err}`);
+    return null;
+  } finally {
+    downloadConfirmOpen = false;
+  }
+}
+
+async function moveFile(from, to) {
+  try {
+    await fs.promises.rename(from, to);
+  } catch (err) {
+    if (err.code !== 'EXDEV') throw err;
+    await fs.promises.copyFile(from, to);
+    await fs.promises.unlink(from);
+  }
+}
+
+function setupDownloads() {
+  fs.rmSync(downloadParts(), { recursive: true, force: true }); // left by a previous run
+  session.defaultSession.on('will-download', (_event, item, contents) => {
+    const part = path.join(downloadParts(), crypto.randomUUID());
+    fs.mkdirSync(downloadParts(), { recursive: true });
+    item.setSavePath(part);
+    item.pause();
+    let decided = false;
+    let target = null;
+    let state = null;
+    const settle = () => {
+      if (!decided || state === null) return;
+      if (target && state === 'completed') {
+        moveFile(part, target).then(
+          () => log('download: saved'),
+          (err) => logError(`download: ERROR saving the file (${err?.code || 'unknown'})`));
+        return;
+      }
+      fs.rm(part, { force: true }, () => {});
+      if (target) log(`download: failed (${state})`);
+    };
+    item.once('done', (_e, s) => { state = s; settle(); });
+    askDownload(item, contents).then((chosen) => {
+      decided = true;
+      target = chosen;
+      if (!chosen) item.cancel();
+      else if (item.isPaused()) item.resume();
+      settle();
+    });
+  });
+}
+
 function setupPermissions() {
   const ses = session.defaultSession;
   ses.setPermissionRequestHandler((contents, permission, callback, details) => {
@@ -1470,6 +1569,7 @@ function start() {
   prefs = loadPrefs();
   setupClientHints();
   setupPermissions();
+  setupDownloads();
   log('verbose log on');   // with the verbose log, the session line is written at startup
 
   win = new BrowserWindow({

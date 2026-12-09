@@ -22,6 +22,9 @@ What it saves stays on your computer.
   in any browser, in the same folder. The cookies are encrypted with your
   operating system's keys, as Chrome does. You can delete the cookies of a
   site from the app (*Delete cookies*).
+- **Downloaded files**: only after you confirm them, where you choose. While
+  a file downloads it is kept in the same folder, and deleted if the
+  download does not complete.
 - **A diagnostic log** (`overlay.log`) of what happens in the app, used to
   investigate problems. It never contains the addresses or titles of the
   pages you visit nor the keys you press. It stays on your computer: it

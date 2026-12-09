@@ -223,5 +223,11 @@
   "external.detail": "Aprilo solo se ti fidi del sito e te lo aspettavi: il link avvia un programma sul tuo computer.",
   "external.open": "Apri",
   "external.cancel": "Annulla",
-  "popup.notSecure": "Non sicuro"
+  "popup.notSecure": "Non sicuro",
+  "download.save": "Salva…",
+  "download.cancel": "Annulla",
+  "download.message": "“{site}” vuole scaricare “{file}”",
+  "download.messageNoSite": "Una pagina vuole scaricare “{file}”",
+  "download.detail": "Salvalo solo se te lo aspettavi. Dopo scegli dove.",
+  "download.detailRunnable": "Questo tipo di file può avviare un programma sul computer: salvalo solo se ti fidi di questo sito e te lo aspettavi."
 }
