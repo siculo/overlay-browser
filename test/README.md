@@ -66,3 +66,18 @@ Not covered (needs a real system): the global shortcut and the keyboard
 hook in a game, focus given back to the game, the foreground app detection
 itself (`platform/*`), edge snapping, the tray icon, the Google login, a
 link to another application actually opened after the confirmation.
+
+## Manual checks
+
+Some defenses depend on how each OS delivers the input, and the tests cannot simulate them. A real drop from another application is one example: on Linux (X11), a drop on the overlay does not even arrive as a navigation. See [docs/security.md](../docs/security.md).
+
+When changing one of the areas below, or when updating Electron to a new major version, check on Windows and macOS. Linux is checked too, where the case applies. Use `npm start` with the detailed log on, unless the check says otherwise.
+
+| Area | Check | Expected |
+| --- | --- | --- |
+| Overlay page (`protectOverlayWindow`) | Drag a link from another browser, then a file from the file manager, onto the Home or the Settings | The overlay stays on its page; the log has `overlay page: navigation blocked` |
+| Site pages (`will-navigate`, `isLocalUrl`) | Drag a file (`.html`, PDF) onto a site page that does not handle drops | The page stays where it is; the log has `site page: navigation to a local address blocked` |
+| Site pages (reverse check) | Drag a link onto a page that accepts drops, such as Google Docs | The link is inserted in the document |
+| Cookie encryption (fuses) | With a package, not `npm start`: start it on the data folder of the previous version (back it up first), then reload sites where you are logged in | The logins are still valid. macOS: no Keychain prompt |
+| Popups | "Continue with Google" from a site | The popup's title shows `accounts.google.com`; the login completes |
+| Downloads | Download a file from a site, then open it | Confirmation with the site, then the save dialog; the file is complete. Windows: opening a downloaded `.exe` shows the SmartScreen warning (Mark of the Web kept after the file is moved) |

@@ -29,6 +29,7 @@ Read the relevant document when the task needs it, not up front:
 | [`docs/platforms.md`](docs/platforms.md) | Touching `platform/` or anything that behaves differently on Windows, Linux or macOS (focus, foreground app detection, opacity, keyboard hook, memory measurement, bookmark folders). |
 | [`docs/diagnostics.md`](docs/diagnostics.md) | Adding or changing log lines, or anything about what the app records. |
 | [`docs/build.md`](docs/build.md) | Changing packaging, icons, `build.files`, or the Microsoft Store version. |
+| [`docs/security.md`](docs/security.md) | Touching the overlay page's protections, IPC, webview options, permissions, popups, downloads, sessions and cookies, fuses or dependencies: the defenses in place, the decisions behind them and the known gaps. |
 | [`test/README.md`](test/README.md) | Writing or running tests, the test mode of `main.js`, the UI test helpers. |
 | [`store/README.md`](store/README.md) | Preparing a Microsoft Store submission. |
 | [`lists/README.md`](lists/README.md) | Editing the predefined lists. |

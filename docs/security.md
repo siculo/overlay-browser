@@ -1,0 +1,69 @@
+# Security
+
+The overlay is a browser built on Electron. A browser such as Chrome surrounds its engine with protections. Electron leaves them to the app, and an Electron app exposes more than a browser does: a main process with Node.js, an IPC bridge, files and settings on disk.
+
+This page has three parts:
+
+- [Defenses in place](#defenses-in-place): what protects what, with a link to the document that describes how it works.
+- [Decisions](#decisions): choices that look like gaps, and why they were made.
+- [Known gaps](#known-gaps): open issues.
+
+Read it before changing anything listed here: removing a defense can look like a harmless clean-up.
+
+## Defenses in place
+
+### The overlay page and the IPC bridge
+
+The overlay page (`index.html`) is the only page with the bridge to the main process (`preload.js`), so it must never run anything but the app's own code.
+
+- **It never navigates and opens no windows** (`protectOverlayWindow`). A link or a file dropped on it, a form, or a script changing `location` is blocked. See "Window, shortcut and tray" in [features.md](features.md).
+- **Its Content-Security-Policy** allows only the app's own scripts, styles and images: no inline scripts, no remote code. See "Processes and IPC" in [architecture.md](architecture.md). A CSP violation fails any UI test.
+- **Every IPC channel answers the overlay page only** (`fromOverlay`). A message from any other frame is refused and logged. See [architecture.md](architecture.md).
+
+### Site pages and popups
+
+- **Webviews are plain web pages, whatever their attributes** (`will-attach-webview`): no preload, no Node, context isolated, sandboxed; only http(s) addresses. See "Site popups and new tabs" in [features.md](features.md).
+- **No navigation to local files** or to the browser's internal pages (`isLocalUrl`).
+- **Permissions** (`permissions.js`): only the harmless ones are allowed. Camera, microphone, location, notifications, clipboard reading, devices and any permission unknown today are denied. A link to another application asks the user first, showing the site, and is denied while the overlay is hidden. See "Permissions and links to other applications" in [features.md](features.md).
+- **Popups:** the title shows the origin of the page, not its title, so a page cannot pass itself off as another site. At most 5 are open at a time. Popups opened by a popup get the same rules.
+- **Downloads:** nothing is saved without the user's confirmation. The confirmation shows the site and the file name, and warns about programs and scripts. See "Downloads" in [features.md](features.md).
+
+### Requests made by the app
+
+The app's own requests, for the title of a site being added and for the update check, use a session in memory, without the cookies of the site pages (`ownFetch`). `fetchTitle` and `fetchIcon` accept http(s) addresses only, and stop reading at a size limit. See "Site tabs" and "Update checks" in [features.md](features.md).
+
+### Packages
+
+- **Electron fuses:** the executable cannot be used as a Node interpreter, and ignores `NODE_OPTIONS` and `--inspect`. Cookies are encrypted on disk. `npm run check:fuses` checks them in the release workflow. See "Electron fuses" in [build.md](build.md).
+- **Install scripts:** `allowScripts` in `package.json` lets only known packages run install scripts.
+- **Build tools:** vulnerable versions with no fix in the major version accepted by the tool are forced with `overrides`. See "Overridden dependencies" in [build.md](build.md).
+
+### Privacy
+
+- The diagnostic log never records the browsing: no addresses, titles or domains. See [diagnostics.md](diagnostics.md).
+- What the app stores and sends is listed in `store/privacy.md`.
+
+## Decisions
+
+- **`grantFileProtocolExtraPrivileges` stays on.** Turned off, `loadFile` cannot load `index.html` from `app.asar`, and the packaged app starts empty. The tests run without fuses and do not see it. Turning it off needs the page served from a custom protocol (#11).
+- **No partition of their own for the site pages.** The site pages share the default session with the overlay page. A dedicated partition would log every user out: cookies can be copied, but localStorage and IndexedDB cannot. The gain would be small, since the overlay page has a `file://` origin that the sites cannot read. Only the app's own requests were moved out (`ownFetch`).
+- **Favicons are downloaded with the site's cookies** (`fetchIcon`). The page is already open, so the site learns nothing new. Without the cookies, the favicons of sites behind a bot check or a login would not load.
+- **Cookie encryption is one-way.** Once a package has encrypted the cookies, an executable without the fuse can no longer read them. That includes 1.0.0 and `npm start`. For this reason `npm start` uses its own data folder, `overlay-browser-dev`.
+- **The asar integrity fuses are not on yet.** `onlyLoadAppFromAsar` and `enableEmbeddedAsarIntegrityValidation` protect only a signed executable: whoever can change the asar can also change an unsigned executable. They come with code signing (#6).
+- **The site pages present themselves as Chrome** (`chrome-hints.js`, user agent without `Electron/`). Without it, Google refuses "Continue with Google" in an embedded browser. Its code runs in every page, so it must stay minimal. See "Google login" in [features.md](features.md); its declaration is #12.
+- **DevTools and Electron's default menu stay available** for now (#2).
+
+## Known gaps
+
+| Gap | Issue |
+| --- | --- |
+| No Safe Browsing: known malware, phishing and scam sites open without warning | #5 (HaGeZi TIF), #4 (full ad, tracker and malware blocker) |
+| No automatic updates: a user who ignores the notice keeps an old Chromium | #7 |
+| Packages not signed; no checksums | #6 |
+| GitHub Actions pinned by tag; native modules (`uiohook-napi`, `koffi`) with version ranges | #8 |
+| Dependencies and Electron checked by hand | #9 |
+| Moderate vulnerabilities in the build tools; `tar` override to remove | #10 |
+| Overlay page on `file://` | #11 |
+| Chrome presentation and anti-cheat risk not declared | #12 |
+
+Some of these defenses depend on the OS: a link or file dropped on a window, for example. The tests cannot simulate those cases, so they are checked by hand. See "Manual checks" in [test/README.md](../test/README.md).
