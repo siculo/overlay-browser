@@ -267,13 +267,42 @@ function decodeEntities(s) {
   });
 }
 
-// Reads the page's <title>. Returns null if the site does not respond
-// or has no title in the HTML (e.g. apps that set it via JavaScript).
+// At most the first `max` bytes of a response's body, without downloading
+// the rest (the request is cancelled); with `whole`, null if the body is
+// longer than that.
+async function readBody(res, max, { whole = false } = {}) {
+  const reader = res.body?.getReader();
+  if (!reader) return Buffer.alloc(0);
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      size += value.length;
+      if (size > max) {
+        if (whole) return null;
+        break;
+      }
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+  return Buffer.concat(chunks).subarray(0, max);
+}
+
+// Reads the page's <title> (http(s) only: net.fetch would also read local
+// files), from the first TITLE_MAX bytes of the page. Returns null if the
+// site does not respond or has no title in the HTML (e.g. apps that set it
+// via JavaScript).
+const TITLE_MAX = 200_000;
 async function fetchTitle(url) {
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return null;
   try {
     const res = await net.fetch(url, { signal: AbortSignal.timeout(8000) });
     if (!res.ok) return null;
-    const html = (await res.text()).slice(0, 200_000);
+    const html = (await readBody(res, TITLE_MAX)).toString('utf8');
     const m = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
     const title = m && decodeEntities(m[1]).replace(/\s+/g, ' ').trim();
     return title || null;
@@ -296,8 +325,8 @@ async function fetchIcon(url) {
     if (!res.ok) return null;
     const type = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
     if (!type.startsWith('image/')) return null;
-    const body = Buffer.from(await res.arrayBuffer());
-    if (!body.length || body.length > ICON_MAX) return null;
+    const body = await readBody(res, ICON_MAX, { whole: true });
+    if (!body?.length) return null;
     return `data:${type};base64,${body.toString('base64')}`;
   } catch {
     return null;
