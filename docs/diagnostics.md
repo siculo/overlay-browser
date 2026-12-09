@@ -1,0 +1,24 @@
+# Diagnostic Log and Privacy
+
+## What the log may contain
+
+Diagnostic log `userData/overlay.log`: only what happens in the app, never the keys pressed nor anything about the browsing:
+
+- no addresses or page titles;
+- sites by position in their list, lists by application;
+- address settings as set/empty;
+- for the cookie deletion, the tab and the count, never the domain.
+
+A change of what the app stores or sends over the network goes in `store/privacy.md` too.
+
+## Errors
+
+Errors and crashes are always logged (`logError`), preceded once per session by the `session` line: start time, version, platform, and the current settings.
+
+## Detailed log
+
+With the detailed log (`settings.verboseLog`; Settings, Diagnostics section, with buttons to show the file, `log:show`, and to empty it, `log:clear`, after a confirmation), also what happens (`log`):
+
+- startup, shortcut source (hook/globalShortcut), shows and hides with the foreground state, blur, foreground app;
+- the user's actions (`ui:` lines, from the page through `logAction`, `log:action`): tabs, sites and lists added/removed/reordered, Pin, predefined lists, settings, shortcut, bookmark import (add dialog opened/confirmed/cancelled, sources found, source or file read with its number of bookmarks) and export;
+- the memory (`memory:` lines, `logMemory`, `log:memory`: total as on the Settings page, processes, open site pages) when a page is first loaded and after pages are closed for inactivity.
