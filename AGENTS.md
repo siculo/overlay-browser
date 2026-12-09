@@ -5,6 +5,7 @@ Electron app for Windows, Linux (X11) and macOS: an overlay browser, always on t
 ## Development guidelines
 
 - Before working, check which branch is checked out and whether the change is a fix (release branch) or a feature (`main`/feature branch); ask if unclear. See [Branches and releases](#branches-and-releases).
+- Commit messages are written in English.
 - A change of behavior comes with its test (see [Tests](#tests)).
 - `main.js` contains no OS-specific code: everything that depends on the OS goes through `platform/`.
 - Pure logic is kept out of `main.js` and `index.html` so that it can be unit tested. New modules must be added to `build.files` in `package.json`.
