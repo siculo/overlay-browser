@@ -130,5 +130,8 @@
     "electron-winstaller@5.4.0": true,
     "uiohook-napi@1.5.5": true,
     "koffi@3.3.8": true
+  },
+  "overrides": {
+    "tar": "^8.1.5"
   }
 }
