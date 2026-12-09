@@ -56,6 +56,10 @@ like a web page. `helpers.js`:
 - `focus.spec.js` needs a window manager that moves the focus between
   windows: skipped on the Linux runner (xvfb has none).
 
+The Electron fuses exist only in the packages: `npm run check:fuses` checks
+those built in `dist/` against `package.json` (run by the release workflow),
+its comparison is unit tested (`check-fuses.test.js`).
+
 Not covered (needs a real system): the global shortcut and the keyboard
 hook in a game, focus given back to the game, the foreground app detection
 itself (`platform/*`), edge snapping, the tray icon, the Google login, a

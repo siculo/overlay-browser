@@ -12,6 +12,16 @@ electron-builder, configuration in `package.json` (`build`; the files shipped ar
 - `dist:linux`: AppImage, built on Linux.
 - `dist:mac`: DMG arm64 + x64, ad-hoc signed, built on macOS; icon `build/icon-mac.png`, 512 px.
 
+## Electron fuses
+
+Switches written into the Electron executable when packaging (`build.electronFuses` in `package.json`): they apply to the packages only, not to `npm start` nor to the tests, which run on the Electron of `node_modules`.
+
+- Off: `runAsNode` (`ELECTRON_RUN_AS_NODE` ignored: the executable cannot be used as a Node interpreter), `enableNodeOptionsEnvironmentVariable` (`NODE_OPTIONS` ignored), `enableNodeCliInspectArguments` (`--inspect` ignored: Playwright cannot drive a package).
+- On: `enableCookieEncryption`: the cookies on disk are encrypted with the system's keys (DPAPI on Windows, Keychain on macOS, the desktop's keyring on Linux, else a fixed key). One-way: the cookies saved in clear by an earlier version are still read and encrypted when written again; an executable without the fuse (an earlier version, `npm start`) can no longer read them.
+- Left as Electron sets them: `grantFileProtocolExtraPrivileges` (turned off, the overlay's page, loaded with `loadFile` from `app.asar`, does not load: it would need a custom protocol in place of `file://`), `onlyLoadAppFromAsar` and `enableEmbeddedAsarIntegrityValidation` (protect only with a signed executable).
+
+`npm run check:fuses` (`test/check-fuses.js`) compares the fuses of the packages in `dist/` with `package.json`; the release workflow runs it after each build.
+
 ## Icons
 
 Generated from the drawing at each size: `build/icon.ico` (Windows, 16–256 px), `build/icon.png`, `build/icon-mac.png`, `build/appx/`. Tray icons and logo are in `assets/` (see [platforms.md](platforms.md) for `trayImage`).

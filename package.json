@@ -14,13 +14,15 @@
     "dist:installer": "electron-builder --win nsis",
     "dist:store": "electron-builder --win appx",
     "dist:linux": "electron-builder --linux",
-    "dist:mac": "electron-builder --mac"
+    "dist:mac": "electron-builder --mac",
+    "check:fuses": "node test/check-fuses.js"
   },
   "keywords": [],
   "author": "Fabrizio Di Giuseppe",
   "license": "Apache-2.0",
   "type": "commonjs",
   "devDependencies": {
+    "@electron/fuses": "^1.8.0",
     "@playwright/test": "^1.65.1",
     "electron": "^45.6.2",
     "electron-builder": "^26.18.0"
@@ -53,6 +55,12 @@
       "assets/**/*",
       "package.json"
     ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableCookieEncryption": true
+    },
     "win": {
       "target": [
         "nsis",

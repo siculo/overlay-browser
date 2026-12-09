@@ -1397,6 +1397,11 @@ handle('shortcut:suspend', (_e, suspended) => {
 // links stay in the page) and opens no windows. The site pages are
 // <webview>s, with their own webContents, not affected.
 function protectOverlayWindow() {
+  // A page that does not load leaves an empty overlay: logged as an error,
+  // with the reason only.
+  win.webContents.on('did-fail-load', (_e, code, description, _url, isMainFrame) => {
+    if (isMainFrame) logError(`overlay page: failed to load (${description || code})`);
+  });
   win.webContents.on('will-navigate', (event) => {
     event.preventDefault();
     logError('overlay page: navigation blocked');

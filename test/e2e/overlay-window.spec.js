@@ -104,3 +104,12 @@ test('the overlay page runs no inline or remote scripts and loads no remote imag
     webview: getComputedStyle(document.querySelector('webview:not([style*="none"])') ?? document.querySelector('webview')).display,
   }))).toEqual({ hidden: 'none', logo: true, webview: 'flex' });
 });
+
+test('a failed load of the overlay page is logged as an error, without the address', async () => {
+  o = await launch();
+  await o.app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].webContents.emit('did-fail-load', {}, -6, 'ERR_FILE_NOT_FOUND', 'file:///secret/index.html', true);
+  });
+  await expect.poll(logText).toContain('overlay page: failed to load (ERR_FILE_NOT_FOUND)');
+  expect(logText()).not.toContain('secret');
+});
