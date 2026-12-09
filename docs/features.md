@@ -31,7 +31,7 @@ Contents: [Window, shortcut and tray](#window-shortcut-and-tray) · [Site lists]
 
 - Tabs of the current list: one `<webview>` per site, created when its tab is first opened. Tabs reordered by dragging (`makeSortable`).
 - The site's name follows the title of its page while the page is on the site's address, ignoring query and fragment (`samePage`), e.g. a renamed Google document.
-- Titles of new sites without a name: read by `main.js` from the page's HTML (`site:title`, `fetchTitle`). `fetchTitle` and `fetchIcon` take http(s) addresses only (`net.fetch` would also read local files) and stop reading at their limit (`readBody`: the first 200 KB of a page; an icon over 256 KB is dropped), without downloading the rest.
+- Titles of new sites without a name: read by `main.js` from the page's HTML (`site:title`, `fetchTitle`). `fetchTitle` and `fetchIcon` take http(s) addresses only (`net.fetch` would also read local files) and stop reading at their limit (`readBody`: the first 200 KB of a page; an icon over 256 KB is dropped), without downloading the rest. `fetchTitle` uses a session of its own, in memory (`ownFetch`, partition `app-requests`): the site, not open yet, does not get the cookies of the site pages; `fetchIcon` uses the site pages' session, with their cookies, since the page is already open (the favicons of sites behind a bot check or a login still load).
 - Favicon: shown with the same rule (`page-favicon-updated`, `setSiteIcon`), downloaded by `main.js` (`site:icon`, `fetchIcon`: the overlay page is cross-site for the site, so `Cross-Origin-Resource-Policy` or hotlink protection would block an `<img>` there) and kept in the prefs as a data: URL (`site.icon`, its address in `site.iconSrc`), reset when the address changes, taken over by Pin.
 - The address field is editable: an address on the host of the tab's page (`sameHost`: ignoring http/https and `www.`) opens in the tab; one on another host (or a search) opens in the Browse tab after a confirmation, the site's tab keeping its page (`openInSiteTab`).
 - "Pin" is also available, but disabled on the tab's own address (see [Browse tab](#browse-tab-free-browsing)).
@@ -130,7 +130,7 @@ Besides the settings described in the other sections (shortcut, hide on blur, un
 
 ## Update checks
 
-- The GitHub releases (`RELEASES_API`) are checked 10 s after startup and then every 6 hours (`checkForUpdate`, `settings.checkUpdates`, Settings, Behavior section).
+- The GitHub releases (`RELEASES_API`) are checked 10 s after startup and then every 6 hours, from the session of the app's own requests (`ownFetch`), without the cookies of the site pages (a GitHub login in the overlay would tie the check to the account; `checkForUpdate`, `settings.checkUpdates`, Settings, Behavior section).
 - Not in the Store version (`process.windowsStore`: option hidden); not in test mode.
 - Prereleases count only when the running version is a prerelease (`newestRelease`).
 - The newer version is sent to the page (`update:available`), which shows it next to the app version at the top of the Home (`#app-update`, a link to the release page) and as a strip below the navigation bar (`#update`) with a button opening the release page in the system browser (`update:open`) and a close button (`update:dismiss`, `prefs.updateDismissed`: the strip is not shown again for that version, the Home still shows it).

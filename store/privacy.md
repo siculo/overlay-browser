@@ -51,10 +51,13 @@ versions, delete the app's data folder (see the
   governed by their own privacy policies.
 - **Your searches**, to the search engine you chose in the settings.
 - **Page titles and site icons**: the app downloads a site's page title
-  from that site when you add it, and its icon when its page loads.
+  from that site when you add it, without your cookies for that site (the
+  site does not see it as a visit of your account), and its icon when its
+  page loads, like the page itself.
 - **Update check** (not in the Microsoft Store version, which the Store
   updates): the versions downloaded from GitHub ask GitHub's public
   interface for newer versions at startup and every 6 hours. The request
+  is sent without cookies, even if you signed in to GitHub in the app, and
   contains no information about you beyond what any internet connection
   shows (such as your IP address, under
   [GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)).

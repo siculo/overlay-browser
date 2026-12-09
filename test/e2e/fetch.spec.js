@@ -13,9 +13,11 @@ const HUGE = 50 * MB;
 let server;
 let base;
 let sent = 0;   // bytes of /huge actually written before the client stopped
+const cookies = {}; // the Cookie header each path received last
 
 test.beforeAll(async () => {
   server = http.createServer((req, res) => {
+    cookies[req.url] = req.headers.cookie ?? '';
     if (req.url === '/page') {
       res.writeHead(200, { 'Content-Type': 'text/html' });
       res.end('<!doctype html><title>Titled</title>');
@@ -68,4 +70,15 @@ test('a huge page or favicon is not downloaded whole', async () => {
   // Some megabytes may be in the buffers when the request is cancelled.
   await expect.poll(() => sent).toBeLessThan(HUGE / 2);
   expect(await call('fetchIcon', `${base}/big.png`)).toBeNull();
+});
+
+// The title of a site being added is read without the user's cookies (the
+// site is not open yet); the favicon, of a page already open, with them.
+test('titles are read without the cookies of the site pages, favicons with them', async () => {
+  o = await launch();
+  await o.app.evaluate(({ session }, url) => session.defaultSession.cookies.set({ url, name: 'login', value: 'secret' }), base);
+  expect(await call('fetchTitle', `${base}/page`)).toBe('Titled');
+  expect(cookies['/page']).toBe('');
+  expect(await call('fetchIcon', `${base}/icon.png`)).toMatch(/^data:image\/png;base64,/);
+  expect(cookies['/icon.png']).toBe('login=secret');
 });

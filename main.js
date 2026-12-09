@@ -313,7 +313,14 @@ async function readBody(res, max, { whole = false } = {}) {
   return Buffer.concat(chunks).subarray(0, max);
 }
 
-// Reads the page's <title> (http(s) only: net.fetch would also read local
+// Requests of the app itself, not of a page the user opened (the title of
+// a site being added, the update check): from a session of their own, in
+// memory, without the cookies of the site pages. A site would otherwise
+// see a visit of the logged-in user, and GitHub could tie the update check
+// to the user's account.
+const ownFetch = (url, options) => session.fromPartition('app-requests').fetch(url, options);
+
+// Reads the page's <title> (http(s) only: fetch would also read local
 // files), from the first TITLE_MAX bytes of the page. Returns null if the
 // site does not respond or has no title in the HTML (e.g. apps that set it
 // via JavaScript).
@@ -321,7 +328,7 @@ const TITLE_MAX = 200_000;
 async function fetchTitle(url) {
   if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return null;
   try {
-    const res = await net.fetch(url, { signal: AbortSignal.timeout(8000) });
+    const res = await ownFetch(url, { signal: AbortSignal.timeout(8000) });
     if (!res.ok) return null;
     const html = (await readBody(res, TITLE_MAX)).toString('utf8');
     const m = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
@@ -337,7 +344,9 @@ async function fetchTitle(url) {
 // (file://) is cross-site for the site, and the favicons sent with
 // `Cross-Origin-Resource-Policy: same-site` (e.g. starcitizen.tools) or
 // protected against hotlinking would not load. Same session as the site
-// pages (cookies). Images only, at most ICON_MAX bytes.
+// pages, with their cookies: the page is already open, so the site learns
+// nothing new, and the favicons of sites behind a bot check (Cloudflare's
+// cookie) or a login still load. Images only, at most ICON_MAX bytes.
 const ICON_MAX = 256 * 1024;
 async function fetchIcon(url) {
   if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return null;
@@ -1255,7 +1264,7 @@ async function checkForUpdate() {
   if (!UPDATES_ENABLED || !prefs.settings.checkUpdates) return;
   lastUpdateCheck = Date.now();
   try {
-    const res = await net.fetch(RELEASES_API, {
+    const res = await ownFetch(RELEASES_API, {
       headers: { Accept: 'application/vnd.github+json' },
       signal: AbortSignal.timeout(15000),
     });
