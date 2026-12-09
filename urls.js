@@ -92,5 +92,22 @@
     return !!m && LOCAL_SCHEMES.includes(m[1].toLowerCase());
   }
 
-  return { normalizeUrl, addressOrSearch, pageKey, samePage, sameHost, cookieDomain, isLocalUrl };
+  // Title of a site popup (main.js, 'site popups'): the origin of its page,
+  // which the page cannot change, in place of the page's title, which could
+  // imitate another site's address. Host and port, internationalized names
+  // in their xn-- form (a look-alike of a known name stays visible);
+  // `notSecure` appended for http. Without an origin (data:...) the scheme,
+  // about:blank as it is.
+  function popupTitle(url, notSecure) {
+    let u;
+    try { u = new URL(url); } catch { return ''; }
+    if (u.protocol === 'about:') return `about:${u.pathname}`;
+    if (u.origin && u.origin !== 'null') {
+      const origin = new URL(u.origin);
+      return origin.protocol === 'https:' ? origin.host : `${origin.host} — ${notSecure}`;
+    }
+    return u.protocol;
+  }
+
+  return { normalizeUrl, addressOrSearch, pageKey, samePage, sameHost, cookieDomain, isLocalUrl, popupTitle };
 }));

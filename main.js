@@ -8,7 +8,7 @@ const { OPACITY_RANGE, UNLOAD_RANGE, isValidSetting, loadSettings } = require('.
 const { newestRelease } = require('./versions');
 const { parseAccelerator, acceleratorLabel } = require('./accelerator');
 const { contextMenuItems } = require('./context-menu');
-const { isLocalUrl } = require('./urls');
+const { isLocalUrl, popupTitle } = require('./urls');
 const { userDataDir, seedDevData } = require('./data-dir');
 const { permissionDecision, permissionGranted, linkScheme, requestingHost } = require('./permissions');
 
@@ -768,8 +768,60 @@ function setShortcut(accelerator) {
 // add the site to the list. The windows the site explicitly asks for
 // (window.open with window features, e.g. "Continue with Google": the popup
 // reports the result to the page that opened it) are allowed, as child
-// windows of the overlay, on top of it, without menu bar.
+// windows of the overlay, on top of it, without menu bar, also when a popup
+// opens them. Their title is the origin of their page (popupTitle, urls.js),
+// never the page's title: with no address bar it is how the user tells a
+// login page from an imitation. At most MAX_POPUPS open at a time: a page
+// cannot cover the screen with windows on top.
 const TAB_DISPOSITIONS = new Set(['foreground-tab', 'background-tab']);
+const MAX_POPUPS = 5;
+let popupCount = 0; // allowed, from the handler until 'closed'
+
+function handleWindowOpen(contents) {
+  contents.setWindowOpenHandler(({ url, disposition }) => {
+    if (TAB_DISPOSITIONS.has(disposition)) {
+      if (/^https?:/i.test(url)) win.webContents.send('site:open', url, contents.id);
+      return { action: 'deny' };
+    }
+    if (popupCount >= MAX_POPUPS) {
+      log('popup denied: too many open');
+      return { action: 'deny' };
+    }
+    popupCount++;
+    return {
+      action: 'allow',
+      overrideBrowserWindowOptions: { parent: win, icon: ICON_PATH, autoHideMenuBar: true },
+    };
+  });
+  contents.on('did-create-window', (popup, details) => {
+    popup.removeMenu();
+    popup.setAlwaysOnTop(true, ...platform.topLevel);
+    const showOrigin = (url) => {
+      if (!popup.isDestroyed()) popup.setTitle(popupTitle(url, t('popup.notSecure')));
+    };
+    popup.on('page-title-updated', (event) => event.preventDefault());
+    popup.webContents.on('did-navigate', (_e, url) => showOrigin(url));
+    popup.webContents.on('did-navigate-in-page', (_e, url) => showOrigin(url));
+    showOrigin(details.url);
+    // A popup that closes (e.g. at the end of a login) loses the focus: that
+    // is not a blur of the overlay, which gets the focus back ('closed').
+    // Counted as one, it could hide the overlay when the blur arrives before
+    // the focus is back, or after the popup is no longer a child window.
+    let closing = false;
+    popup.on('close', () => { closing = true; });
+    popup.on('blur', () => { if (!closing) onOverlayBlur(popup); });
+    // When the popup closes (e.g. at the end of a login) the overlay takes
+    // the focus back, otherwise it would not notice the next blur.
+    popup.on('closed', () => {
+      popupCount--;
+      popupClosedAt = Date.now();
+      if (!win.isDestroyed() && win.isVisible() && !overlayFocused()) win.focus();
+    });
+    popup.on('closed', () => log('popup closed'));
+    log('popup opened by a site page');
+    handleWindowOpen(popup.webContents);
+  });
+}
 
 app.on('web-contents-created', (_e, contents) => {
   if (contents.getType() !== 'webview') return;
@@ -786,35 +838,7 @@ app.on('web-contents-created', (_e, contents) => {
     event.preventDefault();
     contents.hostWebContents?.send('site:zoom', direction, contents.id);
   });
-  contents.setWindowOpenHandler(({ url, disposition }) => {
-    if (TAB_DISPOSITIONS.has(disposition)) {
-      if (/^https?:/i.test(url)) win.webContents.send('site:open', url, contents.id);
-      return { action: 'deny' };
-    }
-    return {
-      action: 'allow',
-      overrideBrowserWindowOptions: { parent: win, icon: ICON_PATH, autoHideMenuBar: true },
-    };
-  });
-  contents.on('did-create-window', (popup) => {
-    popup.removeMenu();
-    popup.setAlwaysOnTop(true, ...platform.topLevel);
-    // A popup that closes (e.g. at the end of a login) loses the focus: that
-    // is not a blur of the overlay, which gets the focus back ('closed').
-    // Counted as one, it could hide the overlay when the blur arrives before
-    // the focus is back, or after the popup is no longer a child window.
-    let closing = false;
-    popup.on('close', () => { closing = true; });
-    popup.on('blur', () => { if (!closing) onOverlayBlur(popup); });
-    // When the popup closes (e.g. at the end of a login) the overlay takes
-    // the focus back, otherwise it would not notice the next blur.
-    popup.on('closed', () => {
-      popupClosedAt = Date.now();
-      if (!win.isDestroyed() && win.isVisible() && !overlayFocused()) win.focus();
-    });
-    popup.on('closed', () => log('popup closed'));
-    log('popup opened by a site page');
-  });
+  handleWindowOpen(contents);
 });
 
 // ---------- site pages: webviews and navigation ----------

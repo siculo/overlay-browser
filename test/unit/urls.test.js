@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { normalizeUrl, addressOrSearch, pageKey, samePage, sameHost, cookieDomain, isLocalUrl } = require('../../urls');
+const { normalizeUrl, addressOrSearch, pageKey, samePage, sameHost, cookieDomain, isLocalUrl, popupTitle } = require('../../urls');
 
 // Node's URL parser refuses spaces in a host, Chromium's takes them
 // (escaped): the case of "not an address" in the page is in the UI tests
@@ -76,4 +76,19 @@ test('isLocalUrl: local files and internal pages, not the web nor other applicat
     'steam://run/1', 'mailto:a@b.c', 'filex:y', '', 'nothing', undefined, null]) {
     assert.equal(isLocalUrl(url), false, String(url));
   }
+});
+
+test('popupTitle: the origin of the page, never its title', () => {
+  const ns = 'Not secure';
+  assert.equal(popupTitle('https://accounts.google.com/signin?x=1#y', ns), 'accounts.google.com');
+  assert.equal(popupTitle('https://example.com:8443/a', ns), 'example.com:8443');
+  assert.equal(popupTitle('http://127.0.0.1:3000/login', ns), '127.0.0.1:3000 — Not secure');
+  // A look-alike name (Cyrillic "о") shows in its xn-- form.
+  assert.equal(popupTitle('https://gооgle.com/', ns), 'xn--ggle-55da.com');
+  // User and password are not shown.
+  assert.equal(popupTitle('https://accounts.google.com@evil.example/', ns), 'evil.example');
+  assert.equal(popupTitle('blob:https://example.com/0b1c', ns), 'example.com');
+  assert.equal(popupTitle('about:blank', ns), 'about:blank');
+  assert.equal(popupTitle('data:text/html,<title>accounts.google.com</title>', ns), 'data:');
+  assert.equal(popupTitle('not a url', ns), '');
 });

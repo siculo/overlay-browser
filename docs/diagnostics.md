@@ -24,4 +24,5 @@ With the detailed log (`settings.verboseLog`; Settings, Diagnostics section, wit
 - startup, shortcut source (hook/globalShortcut), shows and hides with the foreground state, blur, foreground app;
 - the user's actions (`ui:` lines, from the page through `logAction`, `log:action`): tabs, sites and lists added/removed/reordered, Pin, predefined lists, settings, shortcut, bookmark import (add dialog opened/confirmed/cancelled, sources found, source or file read with its number of bookmarks) and export;
 - the permissions (`permission: <name> denied`, with the permission's name only) and the links to other applications (`external link: opened`/`cancelled`/`denied`), never the site nor the link;
+- the site popups (`popup opened by a site page`, `popup closed`, `popup denied: too many open`), without the address;
 - the memory (`memory:` lines, `logMemory`, `log:memory`: total as on the Settings page, processes, open site pages) when a page is first loaded and after pages are closed for inactivity.

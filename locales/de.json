@@ -222,5 +222,6 @@
   "external.messageNoSite": "Eine Seite möchte einen „{scheme}:“-Link mit einer anderen Anwendung öffnen",
   "external.detail": "Öffne ihn nur, wenn du der Website vertraust und ihn erwartet hast: Der Link startet ein Programm auf deinem Computer.",
   "external.open": "Öffnen",
-  "external.cancel": "Abbrechen"
+  "external.cancel": "Abbrechen",
+  "popup.notSecure": "Nicht sicher"
 }
