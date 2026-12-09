@@ -21,9 +21,10 @@ async function openSite(url) {
   await o.inSite(url, () => true);
 }
 
-// The windows other than the overlay, with their parent and title.
+// The windows other than the overlay, with their parent and title (one
+// being closed may still be listed, destroyed, on Windows).
 const windows = () => o.app.evaluate(({ BrowserWindow }) => {
-  const all = BrowserWindow.getAllWindows();
+  const all = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed() && !w.webContents.isDestroyed());
   const main = all.find((w) => w.webContents.getURL().startsWith('file:'));
   return all.filter((w) => w !== main).map((w) => ({
     childOfOverlay: w.getParentWindow() === main,
