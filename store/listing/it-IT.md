@@ -35,7 +35,13 @@ Suggerimento: i giochi a schermo intero "esclusivo" possono coprire qualsiasi fi
 
 ## What's new in this version
 
-Prima versione sul Microsoft Store.
+Aggiornamento di sicurezza.
+- I download chiedono conferma indicando il sito e il file, con un avviso per programmi e installer; poi scegli tu dove salvarli.
+- I siti non possono più usare fotocamera, microfono, posizione, notifiche e dispositivi.
+- I link che aprono altre applicazioni (ad esempio steam: o mailto:) chiedono prima conferma.
+- Le finestre popup dei siti mostrano nel titolo l'indirizzo del sito che le ha aperte, per riconoscere le pagine di accesso false. Al massimo 5 popup aperti insieme.
+- Le richieste dell'app (titoli dei siti, controllo aggiornamenti) non inviano più i cookie dei siti.
+- Electron aggiornato alla versione 45.6.2.
 
 ## Product features
 
