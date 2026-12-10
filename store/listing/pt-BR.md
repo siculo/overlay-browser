@@ -35,7 +35,13 @@ Dica: jogos em tela cheia exclusiva podem cobrir qualquer janela. Se o overlay n
 
 ## What's new in this version
 
-Primeira versão na Microsoft Store.
+Atualização de segurança.
+- Os downloads pedem confirmação indicando o site e o arquivo, com um aviso para programas e instaladores; depois você escolhe onde salvá-los.
+- Os sites não podem mais usar câmera, microfone, localização, notificações e dispositivos.
+- Os links que abrem outros aplicativos (por exemplo steam: ou mailto:) pedem confirmação antes.
+- As janelas pop-up dos sites mostram no título o endereço do site que as abriu, para reconhecer páginas de login falsas. No máximo 5 pop-ups abertos ao mesmo tempo.
+- As solicitações do próprio app (títulos dos sites, verificação de atualizações) não enviam mais os cookies dos sites.
+- Electron atualizado para a versão 45.6.2.
 
 ## Product features
 

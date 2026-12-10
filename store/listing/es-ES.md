@@ -35,7 +35,13 @@ Consejo: los juegos en pantalla completa exclusiva pueden tapar cualquier ventan
 
 ## What's new in this version
 
-Primera versión en Microsoft Store.
+Actualización de seguridad.
+- Las descargas piden confirmación indicando el sitio y el archivo, con un aviso para programas e instaladores; después eliges dónde guardarlas.
+- Los sitios ya no pueden usar la cámara, el micrófono, la ubicación, las notificaciones ni los dispositivos.
+- Los enlaces que abren otras aplicaciones (por ejemplo steam: o mailto:) piden confirmación antes.
+- Las ventanas emergentes de los sitios muestran en el título la dirección del sitio que las abrió, para reconocer las páginas de inicio de sesión falsas. Como máximo 5 ventanas emergentes abiertas a la vez.
+- Las solicitudes propias de la aplicación (títulos de los sitios, comprobación de actualizaciones) ya no envían las cookies de los sitios.
+- Electron actualizado a la versión 45.6.2.
 
 ## Product features
 
