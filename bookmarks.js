@@ -54,10 +54,14 @@ function chromiumProfiles(dir) {
     .map((n) => ({ profile: info[n]?.name || n, file: path.join(dir, n, 'Bookmarks') }));
 }
 
-// Firefox: the profiles listed in profiles.ini that have bookmarks.
+// Firefox: the profiles listed in profiles.ini that have bookmarks. When
+// there are none, `reason` says why, for the diagnostic log.
 function firefoxProfiles(dir) {
   let ini;
-  try { ini = fs.readFileSync(path.join(dir, 'profiles.ini'), 'utf8'); } catch (err) { if (isDenied(err)) throw err; return []; }
+  try { ini = fs.readFileSync(path.join(dir, 'profiles.ini'), 'utf8'); } catch (err) {
+    if (isDenied(err)) throw err;
+    return { profiles: [], reason: 'no profiles.ini' };
+  }
   const sections = [];
   let cur = null;
   for (const line of ini.split(/\r?\n/)) {
@@ -66,35 +70,70 @@ function firefoxProfiles(dir) {
     const kv = line.match(/^\s*([^=]+?)\s*=\s*(.*?)\s*$/);
     if (kv && cur) cur[kv[1]] = kv[2];
   }
-  return sections
-    .filter((s) => /^Profile\d+$/.test(s.section) && s.Path)
+  const listed = sections.filter((s) => /^Profile\d+$/.test(s.section) && s.Path);
+  if (!listed.length) return { profiles: [], reason: 'no profile in profiles.ini' };
+  const profiles = listed
     .map((s) => {
       const p = s.IsRelative === '0' ? s.Path : path.join(dir, s.Path);
       return { profile: s.Name || path.basename(p), file: path.join(p, 'places.sqlite') };
     })
     .filter((p) => exists(p.file));
+  return { profiles, reason: 'no profile with places.sqlite' };
 }
 
-// The sources found on this system, { sources, denied }: the sources are
-// { id, browser, profile, engine, file }, `profile` null when the browser
-// has only one profile; `denied` names the browsers whose data the system
-// does not let us read.
+// The folders a store stands for: its dir as is, or, when a part of it
+// has a "*" (any characters, case ignored: a Microsoft Store package
+// folder named after its publisher, Mozilla.Firefox_<publisher id>), every
+// existing folder it matches.
+function expandDir(dir) {
+  if (!dir.includes('*')) return [dir];
+  let dirs = [''];
+  for (const part of path.resolve(dir).split(/[\\/]+/)) {
+    if (!part.includes('*')) { dirs = dirs.map((d) => (d ? path.join(d, part) : part + path.sep)); continue; }
+    const re = new RegExp(`^${part.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 'i');
+    dirs = dirs.flatMap((d) => {
+      let names;
+      try { names = fs.readdirSync(d, { withFileTypes: true }); } catch { return []; }
+      return names.filter((n) => n.isDirectory() && re.test(n.name)).map((n) => path.join(d, n.name)).sort();
+    });
+  }
+  return dirs;
+}
+
+// The sources found on this system, { sources, denied, empty }: the
+// sources are { id, browser, profile, engine, file }, `profile` null when
+// the browser has only one profile; `denied` names the browsers whose data
+// the system does not let us read; `empty` lists the data folders found
+// without any bookmarks to read, { browser, install, reason }, for the
+// diagnostic log (install: the store's, e.g. 'Microsoft Store', or null).
 function listSources(stores) {
   const sources = [];
   const denied = new Set();
-  for (const { browser, engine, dir } of stores) {
-    if (!exists(dir)) continue;
-    let profiles;
-    try {
-      if (engine === 'chromium') profiles = chromiumProfiles(dir);
-      else if (engine === 'firefox') profiles = firefoxProfiles(dir);
-      else continue;
-    } catch (err) {
-      if (!isDenied(err)) throw err;
-      denied.add(browser);
-      continue;
+  const empty = [];
+  const files = new Set();
+  for (const { browser, engine, dir, install = null } of stores) {
+    if (engine !== 'chromium' && engine !== 'firefox') continue;
+    for (const d of expandDir(dir)) {
+      if (!exists(d)) continue;
+      let found;
+      try {
+        found = engine === 'chromium'
+          ? { profiles: chromiumProfiles(d), reason: 'no profile with Bookmarks' }
+          : firefoxProfiles(d);
+      } catch (err) {
+        if (!isDenied(err)) throw err;
+        denied.add(browser);
+        continue;
+      }
+      if (!found.profiles.length) empty.push({ browser, install, reason: found.reason });
+      for (const p of found.profiles) {
+        // A profile listed by two installations (absolute paths) once.
+        const key = path.resolve(p.file);
+        if (files.has(key)) continue;
+        files.add(key);
+        sources.push({ browser, engine, profile: p.profile, file: p.file });
+      }
     }
-    for (const p of profiles) sources.push({ browser, engine, profile: p.profile, file: p.file });
   }
   // In alphabetical order of the browser (sort is stable: each browser's
   // profiles keep their order, the default one first).
@@ -111,6 +150,7 @@ function listSources(stores) {
     })),
     // Not when another installation of the same browser can be read.
     denied: [...denied].filter((b) => !count.has(b)).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })),
+    empty,
   };
 }
 

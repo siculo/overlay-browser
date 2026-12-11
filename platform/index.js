@@ -64,7 +64,7 @@
 //                                      included: the sum overestimates
 //   bookmarkStores()   where the installed browsers keep their data, for the
 //                      bookmark import (see bookmarks.js): a list of
-//                      { browser, engine, dir }, where engine is
+//                      { browser, engine, dir, install? }, where engine is
 //                        'chromium'  user data folder: Local State plus
 //                                    one folder per profile, each with its
 //                                    Bookmarks file (older Opera versions:
@@ -72,6 +72,10 @@
 //                        'firefox'   folder with profiles.ini, each
 //                                    profile with its places.sqlite
 //                      Folders that do not exist are skipped by the caller.
+//                      A part of dir can have a "*" (folders named after
+//                      a Microsoft Store publisher). install names an
+//                      installation other than the usual one ('Microsoft
+//                      Store', 'Snap', 'Flatpak'), for the diagnostic log.
 //                      Empty where the browsers cannot be read (macOS):
 //                      bookmarks are then imported from a file only.
 //

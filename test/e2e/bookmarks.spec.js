@@ -105,6 +105,39 @@ test('the import shows again the browser chosen last, also after a restart', asy
   await expect(o.page.locator('#bm-source option:checked')).toHaveText('Beta');
 });
 
+test('Firefox from the Microsoft Store found by its package folder; folders without bookmarks logged', async () => {
+  test.skip(process.platform === 'darwin', 'macOS: bookmarks are imported from a file only');
+  o = await launch();
+  // The package folder is named after the publisher: the store gives a "*".
+  const ff = path.join(o.dir, 'browsers', 'Packages', 'Mozilla.Firefox_abc123', 'LocalCache', 'Roaming', 'Mozilla', 'Firefox');
+  const { DatabaseSync } = require('node:sqlite');
+  fs.mkdirSync(path.join(ff, 'Profiles', 'x.default-release'), { recursive: true });
+  const db = new DatabaseSync(path.join(ff, 'Profiles', 'x.default-release', 'places.sqlite'));
+  db.exec(`
+    CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url TEXT);
+    CREATE TABLE moz_bookmarks (id INTEGER PRIMARY KEY, type INTEGER, fk INTEGER, parent INTEGER, position INTEGER, title TEXT, guid TEXT);
+    INSERT INTO moz_places VALUES (1, 'https://store-firefox.example.com/');
+    INSERT INTO moz_bookmarks VALUES (1, 2, NULL, 0, 0, '', 'root________'), (2, 2, NULL, 1, 0, 'toolbar', 'toolbar_____'),
+      (3, 1, 1, 2, 0, 'Store Firefox bookmark', 'a1');`);
+  db.close();
+  fs.writeFileSync(path.join(ff, 'profiles.ini'), '[Profile0]\nName=default-release\nIsRelative=1\nPath=Profiles/x.default-release\n');
+  const empty = path.join(o.dir, 'browsers', 'Roaming', 'Mozilla', 'Firefox');
+  fs.mkdirSync(empty, { recursive: true });
+  fs.writeFileSync(path.join(o.dir, 'bookmark-stores.json'), JSON.stringify([
+    { browser: 'Firefox', engine: 'firefox', dir: empty },
+    { browser: 'Firefox', engine: 'firefox', install: 'Microsoft Store',
+      dir: path.join(o.dir, 'browsers', 'Packages', 'Mozilla.Firefox_*', 'LocalCache', 'Roaming', 'Mozilla', 'Firefox') },
+  ]));
+
+  await o.page.locator('#import-btn').click();
+  await expect(o.page.locator('#bm-source option:checked')).toHaveText('Firefox');
+  await expect(o.page.locator('#bm-tree')).toContainText('Store Firefox bookmark');
+  const log = () => fs.readFileSync(path.join(o.dir, 'overlay.log'), 'utf8');
+  await expect.poll(log).toContain('bookmarks: Firefox data folder found, no profiles.ini');
+  expect(log()).toContain('bookmarks: 1 sources found: Firefox\n');
+  expect(log()).not.toContain(path.join(o.dir, 'browsers'));
+});
+
 test('export of the lists as an HTML bookmark file', async () => {
   o = await launch({
     prefs: {

@@ -112,6 +112,9 @@ Besides the settings described in the other sections (shortcut, hide on blur, un
 - Sources: one per browser profile, from the folders given by `platform.bookmarkStores()`:
   - Chromium browsers: `Bookmarks` JSON + profile names from `Local State`; Opera also with its Speed Dials and other `custom_root` folders.
   - Firefox and derivatives: `profiles.ini` + `places.sqlite`, read from a temporary copy with its `-wal` through `node:sqlite`, so it works with Firefox open.
+  - A browser can be installed more than once (Snap and Flatpak on Linux, Microsoft Store on Windows): each installation's profiles are sources, named by profile when the browser has several; a profile listed by two installations is one source.
+  - A part of a folder can have a `*` (`expandDir`): the Microsoft Store package folders, named after the publisher.
+  - Folders found without bookmarks to read are returned as `empty` with the reason, for the log (see [diagnostics.md](diagnostics.md)).
   - Or an HTML file in the Netscape format chosen with the system dialog (`bookmarks:file`; the overlay does not hide on blur while it is open, `fileDialogOpen`).
 - Returns a tree of folders (`root`: bar/menu/other/mobile) and http(s) bookmarks.
 - The browser source read last is remembered across restarts (`prefs.bookmarkSource`: its bookmarks file, since the sources' ids are positions in the list) and shown first when the dialog opens.
