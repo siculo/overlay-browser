@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { listSources, readSource, readHtmlFile, parseHtml, toHtml } = require('../../bookmarks');
+const { listSources, readSource, readHtmlFile, parseHtml, toHtml, errorReason } = require('../../bookmarks');
 
 const tmpDir = (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'overlay-test-'));
@@ -170,6 +170,82 @@ test('Chromium: profiles with only encrypted bookmarks are reported as such', (t
   const { sources, empty } = listSources([{ browser: 'Chrome', engine: 'chromium', dir: path.join(dir, 'chrome') }]);
   assert.deepEqual(sources, []);
   assert.deepEqual(empty, [{ browser: 'Chrome', install: null, reason: 'only encrypted bookmarks' }]);
+});
+
+test('Chromium: profile folders with other names from Local State; notes on profiles and files', (t) => {
+  const dir = tmpDir(t);
+  const chrome = path.join(dir, 'chrome');
+  write(path.join(chrome, 'Local State'), { profile: { info_cache: {
+    Default: { name: 'Personal' },
+    'Profile 1': { name: 'Gone' },        // listed, no folder
+    Gaming: { name: 'Games' },            // created with --profile-directory
+    '../outside': { name: 'Bad' },        // not a folder name: never used
+  } } });
+  write(path.join(chrome, 'Default', 'Bookmarks'), chromiumBookmarks('def'));
+  write(path.join(chrome, 'Default', 'EncryptedBookmarks2'), 'v20 encrypted');
+  write(path.join(chrome, 'Default', 'AccountBookmarks'), '{ not json');
+  write(path.join(chrome, 'Gaming', 'Bookmarks'), chromiumBookmarks('game'));
+  write(path.join(chrome, 'Profile 4', 'EncryptedBookmarks2'), 'v11...');
+  write(path.join(dir, 'outside', 'Bookmarks'), chromiumBookmarks('out'));
+  // A plain file no longer updated: older than its encrypted copy.
+  const old = new Date(Date.now() - 3600 * 1000);
+  fs.utimesSync(path.join(chrome, 'Default', 'Bookmarks'), old, old);
+
+  const { sources, notes, empty } = listSources([{ browser: 'Chrome', engine: 'chromium', dir: chrome }]);
+  assert.deepEqual(sources.map((s) => s.profile), ['Personal', 'Games']);
+  assert.deepEqual(empty, []);
+  assert.deepEqual(notes.map((n) => n.note), [
+    'Local State: 4 profiles, 1 in folders with other names, 2 without folder',
+    'profile 1 of 3: AccountBookmarks, Bookmarks, EncryptedBookmarks2 (v20)',
+    'profile 1 of 3: Bookmarks older than EncryptedBookmarks2',
+    'profile 1 of 3: AccountBookmarks cannot be read (invalid JSON)',
+    'profile 2 of 3: EncryptedBookmarks2 (v11)',
+    'profile 3 of 3: Bookmarks',
+  ]);
+  assert.ok(notes.every((n) => n.browser === 'Chrome' && n.install === null));
+});
+
+test('Chromium: notes without Local State, or when it cannot be read', (t) => {
+  const dir = tmpDir(t);
+  fs.mkdirSync(path.join(dir, 'a', 'Default'), { recursive: true });
+  write(path.join(dir, 'b', 'Local State'), 'garbage');
+  const { notes } = listSources([
+    { browser: 'A', engine: 'chromium', dir: path.join(dir, 'a') },
+    { browser: 'B', engine: 'chromium', dir: path.join(dir, 'b') },
+  ]);
+  assert.deepEqual(notes.map((n) => `${n.browser}: ${n.note}`), [
+    'A: no Local State',
+    'A: profile 1 of 1: no bookmark files',
+    'B: Local State cannot be read (invalid JSON)',
+  ]);
+});
+
+test('listSources: browsers without any data folder, with or without their program', (t) => {
+  const dir = tmpDir(t);
+  write(path.join(dir, 'chrome.exe'), '');
+  write(path.join(dir, 'edge', 'Default', 'Bookmarks'), chromiumBookmarks('e'));
+  const { missing } = listSources([
+    { browser: 'Edge', engine: 'chromium', dir: path.join(dir, 'edge'), programs: [path.join(dir, 'msedge.exe')] },
+    { browser: 'Chrome', engine: 'chromium', dir: path.join(dir, 'chrome'), programs: [path.join(dir, 'none.exe')] },
+    { browser: 'Chrome', engine: 'chromium', dir: path.join(dir, 'chrome-flatpak'), install: 'Flatpak', programs: [path.join(dir, 'chrome.exe')] },
+    { browser: 'brave', engine: 'chromium', dir: path.join(dir, 'brave') },
+    { browser: 'Firefox', engine: 'firefox', dir: path.join(dir, 'ff', '*') },
+  ]);
+  assert.deepEqual(missing, [
+    { browser: 'brave', program: false },
+    { browser: 'Chrome', program: true },
+    { browser: 'Firefox', program: false },
+  ]);
+});
+
+test('errorReason: no paths nor file contents', () => {
+  let jsonErr;
+  try { JSON.parse('{"secret": https://private.example/'); } catch (err) { jsonErr = err; }
+  assert.equal(errorReason(jsonErr), 'invalid JSON');
+  const fsErr = Object.assign(new Error("ENOENT: no such file or directory, open 'C:\\Users\\me\\Bookmarks'"), { code: 'ENOENT' });
+  assert.equal(errorReason(fsErr), 'ENOENT');
+  assert.equal(errorReason(Object.assign(new Error('x'), { code: 'ERR_SQLITE_ERROR', errstr: 'database is locked' })),
+    'ERR_SQLITE_ERROR (database is locked)');
 });
 
 test('Chromium: single-profile folder (old Opera), one profile has no name', (t) => {

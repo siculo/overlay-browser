@@ -50,26 +50,115 @@ const isWebUrl = (url) => typeof url === 'string' && /^https?:\/\//i.test(url);
 // copies, which are not read.
 const CHROMIUM_FILES = ['Bookmarks', 'AccountBookmarks'];
 const CHROMIUM_ENCRYPTED = ['EncryptedBookmarks2', 'EncryptedAccountBookmarks2'];
+const CHROMIUM_COPIES = CHROMIUM_FILES.map((f, i) => [f, CHROMIUM_ENCRYPTED[i]]);
+// A plain file older than its encrypted copy by more than this is no
+// longer updated (Chrome writes the two together).
+const STALE_MS = 60 * 1000;
 const hasAny = (dir, files) => files.some((f) => exists(path.join(dir, f)));
+const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
+const mtime = (p) => { try { return fs.statSync(p).mtimeMs; } catch { return null; } };
+
+// Why a file could not be read, for the log: never the message of a file
+// system error (it has the path) nor of a JSON one (it quotes the text).
+function errorReason(err) {
+  if (err instanceof SyntaxError) return 'invalid JSON';
+  if (err?.code) return err.errstr ? `${err.code} (${err.errstr})` : err.code;
+  return err?.stack || String(err);
+}
+
+// The first bytes of an encrypted Chromium file, which name its format:
+// v10 (Windows DPAPI, macOS Keychain, Linux fixed key), v11 (Linux
+// keyring), v20 (Windows app-bound encryption, unreadable by other apps).
+function encryptionPrefix(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(3);
+    const n = fs.readSync(fd, buf, 0, 3, 0);
+    const prefix = buf.subarray(0, n).toString('latin1');
+    return /^v\d\d$/.test(prefix) ? prefix : null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+// What a Chromium profile folder has, for the log: its bookmark files (by
+// the names Chromium gives them; encrypted ones with their format), the
+// plain files older than their encrypted copy, those that cannot be read.
+function chromiumFiles(dir) {
+  let names;
+  try { names = fs.readdirSync(dir); } catch { names = []; }
+  const files = names.filter((n) => /bookmark/i.test(n) && /^[\w.-]+$/.test(n)).sort()
+    .map((n) => {
+      const prefix = /^Encrypted/.test(n) ? encryptionPrefix(path.join(dir, n)) : null;
+      return prefix ? `${n} (${prefix})` : n;
+    });
+  const problems = [];
+  for (const [plain, encrypted] of CHROMIUM_COPIES) {
+    const p = mtime(path.join(dir, plain)), e = mtime(path.join(dir, encrypted));
+    if (p !== null && e !== null && p < e - STALE_MS) problems.push(`${plain} older than ${encrypted}`);
+  }
+  for (const f of CHROMIUM_FILES) {
+    if (!exists(path.join(dir, f))) continue;
+    try { readJson(path.join(dir, f)); } catch (err) { problems.push(`${f} cannot be read (${errorReason(err)})`); }
+  }
+  return { files, problems };
+}
+
+const isNumberedProfile = (n) => n === 'Default' || /^Profile \d+$/.test(n);
+const byProfileNumber = (a, b) => (a === 'Default' ? -1 : b === 'Default' ? 1 : Number(a.slice(8)) - Number(b.slice(8)));
+// A profile folder name from Local State that can be used as such.
+const isFolderName = (n) => n !== '' && n !== '.' && n !== '..' && !/[\\/:]/.test(n);
 
 // Chromium: the profiles of a user data folder that have bookmarks, named
 // as in the browser (Local State), the default one first, { profiles,
-// reason } as for Firefox. A source's file is the profile's Bookmarks
-// file, also when only AccountBookmarks is there. Older Opera versions
-// keep a single profile in the folder itself.
+// reason, notes }: reason as for Firefox; notes, for the log, describe
+// the profiles (numbered, never named) and their bookmark files. The
+// profile folders are Default and Profile <n>, and those Local State
+// lists with other names (created with --profile-directory). A source's
+// file is the profile's Bookmarks file, also when only AccountBookmarks is
+// there. Older Opera versions keep a single profile in the folder itself.
 function chromiumProfiles(dir) {
-  if (hasAny(dir, CHROMIUM_FILES)) return { profiles: [{ profile: null, file: path.join(dir, 'Bookmarks') }] };
-  let info = {};
-  try { info = readJson(path.join(dir, 'Local State')).profile?.info_cache ?? {}; } catch { /* no names */ }
+  const notes = [];
+  const describe = (label, d) => {
+    const { files, problems } = chromiumFiles(d);
+    notes.push(`${label}: ${files.length ? files.join(', ') : 'no bookmark files'}`);
+    for (const p of problems) notes.push(`${label}: ${p}`);
+  };
+  if (hasAny(dir, CHROMIUM_FILES)) {
+    describe('profile 1 of 1', dir);
+    return { profiles: [{ profile: null, file: path.join(dir, 'Bookmarks') }], notes };
+  }
+  let info = null;
+  const state = path.join(dir, 'Local State');
+  try {
+    const cache = readJson(state).profile?.info_cache;
+    info = cache && typeof cache === 'object' ? cache : {};
+  } catch (err) {
+    notes.push(exists(state) ? `Local State cannot be read (${errorReason(err)})` : 'no Local State');
+  }
   let names;
   try { names = fs.readdirSync(dir); } catch (err) { if (isDenied(err)) throw err; names = []; }
-  const folders = names.filter((n) => n === 'Default' || /^Profile \d+$/.test(n));
+  const listed = Object.keys(info ?? {});
+  const others = listed.filter((n) => !isNumberedProfile(n) && isFolderName(n));
+  const folders = [
+    ...names.filter(isNumberedProfile).sort(byProfileNumber),
+    ...others.filter((n) => isDir(path.join(dir, n))).sort(),
+  ];
+  if (info) {
+    const missing = listed.filter((n) => !isFolderName(n) || !isDir(path.join(dir, n))).length;
+    notes.push(`Local State: ${listed.length} ${listed.length === 1 ? 'profile' : 'profiles'}` +
+      (others.length ? `, ${others.length} in folders with other names` : '') +
+      (missing ? `, ${missing} without folder` : ''));
+  }
+  folders.forEach((n, i) => describe(`profile ${i + 1} of ${folders.length}`, path.join(dir, n)));
   const profiles = folders
     .filter((n) => hasAny(path.join(dir, n), CHROMIUM_FILES))
-    .sort((a, b) => (a === 'Default' ? -1 : b === 'Default' ? 1 : Number(a.slice(8)) - Number(b.slice(8))))
-    .map((n) => ({ profile: info[n]?.name || n, file: path.join(dir, n, 'Bookmarks') }));
+    .map((n) => ({ profile: info?.[n]?.name || n, file: path.join(dir, n, 'Bookmarks') }));
   const encrypted = [dir, ...folders.map((n) => path.join(dir, n))].some((d) => hasAny(d, CHROMIUM_ENCRYPTED));
-  return { profiles, reason: encrypted ? 'only encrypted bookmarks' : 'no profile with Bookmarks' };
+  return { profiles, reason: encrypted ? 'only encrypted bookmarks' : 'no profile with Bookmarks', notes };
 }
 
 // Firefox: the profiles that have bookmarks, { profiles, reason, problems }:
@@ -153,27 +242,36 @@ function expandDir(dir) {
   return dirs;
 }
 
-// The sources found on this system, { sources, denied, empty, problems }:
-// the sources are { id, browser, profile, engine, file }, `profile` null
-// when the browser has only one profile; `denied` names the browsers whose
-// data the system does not let us read; for the diagnostic log, `empty`
-// lists the data folders found without any bookmarks to read, { browser,
-// install, reason }, and `problems` what could not be read in a data
-// folder whose other profiles are still listed, { browser, install,
-// problem } (install: the store's, e.g. 'Microsoft Store', or null).
+// The sources found on this system, { sources, denied, empty, problems,
+// notes, missing }: the sources are { id, browser, profile, engine, file },
+// `profile` null when the browser has only one profile; `denied` names
+// the browsers whose data the system does not let us read. For the
+// diagnostic log (install: the store's, e.g. 'Microsoft Store', or null):
+// `empty` lists the data folders found without any bookmarks to read,
+// { browser, install, reason }; `problems` what could not be read in a
+// data folder whose other profiles are still listed, { browser, install,
+// problem }; `notes` what the data folders have, { browser, install,
+// note }; `missing` the browsers none of whose data folders exist,
+// { browser, program }, program true when one of the programs a store
+// gives (`programs`: the browser's executables) exists.
 function listSources(stores) {
   const sources = [];
   const denied = new Set();
   const empty = [];
   const problems = [];
+  const notes = [];
   const files = new Set();
-  for (const { browser, engine, dir, install = null } of stores) {
+  const found = new Set();      // browsers with a data folder
+  const programs = new Map();   // browser -> one of its programs exists
+  for (const { browser, engine, dir, install = null, programs: exes = [] } of stores) {
     if (engine !== 'chromium' && engine !== 'firefox') continue;
+    programs.set(browser, programs.get(browser) || exes.some(exists));
     for (const d of expandDir(dir)) {
       if (!exists(d)) continue;
-      let found;
+      found.add(browser);
+      let result;
       try {
-        found = engine === 'chromium'
+        result = engine === 'chromium'
           ? chromiumProfiles(d)
           : firefoxProfiles(d);
       } catch (err) {
@@ -181,9 +279,10 @@ function listSources(stores) {
         denied.add(browser);
         continue;
       }
-      for (const problem of found.problems ?? []) problems.push({ browser, install, problem });
-      if (!found.profiles.length) empty.push({ browser, install, reason: found.reason });
-      for (const p of found.profiles) {
+      for (const note of result.notes ?? []) notes.push({ browser, install, note });
+      for (const problem of result.problems ?? []) problems.push({ browser, install, problem });
+      if (!result.profiles.length) empty.push({ browser, install, reason: result.reason });
+      for (const p of result.profiles) {
         // A profile listed by two installations (absolute paths) once.
         const key = path.resolve(p.file);
         if (files.has(key)) continue;
@@ -209,6 +308,9 @@ function listSources(stores) {
     denied: [...denied].filter((b) => !count.has(b)).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })),
     empty,
     problems,
+    notes,
+    missing: [...programs.keys()].filter((b) => !found.has(b)).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+      .map((browser) => ({ browser, program: programs.get(browser) })),
   };
 }
 
@@ -392,4 +494,4 @@ function toHtml(folders) {
   ].join('\n');
 }
 
-module.exports = { isDenied, listSources, readSource, readHtmlFile, parseHtml, toHtml };
+module.exports = { isDenied, errorReason, listSources, readSource, readHtmlFile, parseHtml, toHtml };

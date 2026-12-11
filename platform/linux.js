@@ -267,28 +267,57 @@ function memoryUsage(metrics) {
 }
 
 // Data folders of the browsers, for the bookmark import: also the Snap and
-// Flatpak installs, which keep them under their own folders.
+// Flatpak installs, which keep them under their own folders. With their
+// programs (the executable, or the Snap or Flatpak app folder), for the
+// log when the data folder is missing. Chrome's Dev channel is
+// "unstable".
 function bookmarkStores() {
   const path = require('path');
   const home = require('os').homedir();
   const config = process.env.XDG_CONFIG_HOME || path.join(home, '.config');
+  const flatpak = (id) => [`/var/lib/flatpak/app/${id}`, path.join(home, '.local/share/flatpak/app', id)];
   const stores = [];
-  const add = (browser, engine, dir, install) => stores.push({ browser, engine, dir, install });
-  add('Chrome', 'chromium', path.join(config, 'google-chrome'));
-  add('Chrome', 'chromium', path.join(home, '.var/app/com.google.Chrome/config/google-chrome'), 'Flatpak');
-  add('Edge', 'chromium', path.join(config, 'microsoft-edge'));
-  add('Brave', 'chromium', path.join(config, 'BraveSoftware/Brave-Browser'));
-  add('Brave', 'chromium', path.join(home, '.var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser'), 'Flatpak');
+  const add = (browser, engine, dir, install, programs = []) => stores.push({ browser, engine, dir, install, programs });
+  add('Chrome', 'chromium', path.join(config, 'google-chrome'), undefined, ['/opt/google/chrome/chrome']);
+  add('Chrome', 'chromium', path.join(home, '.var/app/com.google.Chrome/config/google-chrome'), 'Flatpak', flatpak('com.google.Chrome'));
+  add('Chrome Beta', 'chromium', path.join(config, 'google-chrome-beta'), undefined, ['/opt/google/chrome-beta/chrome']);
+  add('Chrome Dev', 'chromium', path.join(config, 'google-chrome-unstable'), undefined, ['/opt/google/chrome-unstable/chrome']);
+  add('Chrome Canary', 'chromium', path.join(config, 'google-chrome-canary'), undefined, ['/opt/google/chrome-canary/chrome']);
+  add('Edge', 'chromium', path.join(config, 'microsoft-edge'), undefined, ['/opt/microsoft/msedge/msedge']);
+  add('Brave', 'chromium', path.join(config, 'BraveSoftware/Brave-Browser'), undefined, ['/opt/brave.com/brave/brave']);
+  add('Brave', 'chromium', path.join(home, '.var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser'), 'Flatpak', flatpak('com.brave.Browser'));
   add('Vivaldi', 'chromium', path.join(config, 'vivaldi'));
-  add('Chromium', 'chromium', path.join(config, 'chromium'));
-  add('Chromium', 'chromium', path.join(home, 'snap/chromium/common/chromium'), 'Snap');
-  add('Chromium', 'chromium', path.join(home, '.var/app/org.chromium.Chromium/config/chromium'), 'Flatpak');
+  add('Chromium', 'chromium', path.join(config, 'chromium'), undefined, ['/usr/bin/chromium', '/usr/bin/chromium-browser']);
+  add('Chromium', 'chromium', path.join(home, 'snap/chromium/common/chromium'), 'Snap', ['/snap/chromium/current']);
+  add('Chromium', 'chromium', path.join(home, '.var/app/org.chromium.Chromium/config/chromium'), 'Flatpak', flatpak('org.chromium.Chromium'));
   add('Opera', 'chromium', path.join(config, 'opera'));
-  add('Firefox', 'firefox', path.join(home, '.mozilla/firefox'));
-  add('Firefox', 'firefox', path.join(home, 'snap/firefox/common/.mozilla/firefox'), 'Snap');
-  add('Firefox', 'firefox', path.join(home, '.var/app/org.mozilla.firefox/.mozilla/firefox'), 'Flatpak');
+  add('Firefox', 'firefox', path.join(home, '.mozilla/firefox'), undefined, ['/usr/lib/firefox/firefox', '/usr/lib64/firefox/firefox', '/opt/firefox/firefox']);
+  add('Firefox', 'firefox', path.join(home, 'snap/firefox/common/.mozilla/firefox'), 'Snap', ['/snap/firefox/current']);
+  add('Firefox', 'firefox', path.join(home, '.var/app/org.mozilla.firefox/.mozilla/firefox'), 'Flatpak', flatpak('org.mozilla.firefox'));
   add('LibreWolf', 'firefox', path.join(home, '.librewolf'));
   return stores;
+}
+
+// The browsers whose data folder an administrator moved with the
+// UserDataDir policy (in a JSON file of their managed policies folder):
+// the bookmark import cannot find it, which the log says. Only whether the
+// policy is set, never its value.
+function browserPolicies() {
+  const fs = require('fs');
+  const path = require('path');
+  const dirs = [
+    ['Chrome', '/etc/opt/chrome/policies/managed'],
+    ['Chromium', '/etc/chromium/policies/managed'],
+    ['Edge', '/etc/opt/edge/policies/managed'],
+    ['Brave', '/etc/brave/policies/managed'],
+  ];
+  return dirs.filter(([, dir]) => {
+    let names;
+    try { names = fs.readdirSync(dir).filter((n) => n.endsWith('.json')); } catch { return false; }
+    return names.some((n) => {
+      try { return 'UserDataDir' in JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')); } catch { return false; }
+    });
+  }).map(([browser]) => browser);
 }
 
 module.exports = {
@@ -304,5 +333,6 @@ module.exports = {
   trayImage(small, large) { return large; },
   memoryUsage,
   bookmarkStores,
+  browserPolicies,
   ...(x11 ? { beforeShow, afterShow, beforeHide, foregroundApp } : {}),
 };

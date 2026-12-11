@@ -64,7 +64,8 @@
 //                                      included: the sum overestimates
 //   bookmarkStores()   where the installed browsers keep their data, for the
 //                      bookmark import (see bookmarks.js): a list of
-//                      { browser, engine, dir, install? }, where engine is
+//                      { browser, engine, dir, install?, programs? },
+//                      where engine is
 //                        'chromium'  user data folder: Local State plus
 //                                    one folder per profile, each with its
 //                                    Bookmarks file (older Opera versions:
@@ -76,8 +77,14 @@
 //                      a Microsoft Store publisher). install names an
 //                      installation other than the usual one ('Microsoft
 //                      Store', 'Snap', 'Flatpak'), for the diagnostic log.
+//                      programs: where the browser's executable (or its
+//                      Snap or Flatpak app folder) is when installed, for
+//                      the log when no data folder of the browser exists.
 //                      Empty where the browsers cannot be read (macOS):
 //                      bookmarks are then imported from a file only.
+//   browserPolicies()  the browsers whose data folder is moved by the
+//                      UserDataDir policy, for the diagnostic log (only
+//                      whether it is set); empty where not checked.
 //
 // generic.js implements the interface with Electron alone: the other
 // modules start from it and override what they do natively.
