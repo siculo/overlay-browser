@@ -493,27 +493,55 @@ function memoryUsage(metrics) {
 
 // ---------- browsers ----------
 
-// Data folders of the browsers, for the bookmark import. Microsoft Store
+// Data folders of the browsers, for the bookmark import, with their
+// programs, for the log when the data folder is missing. Microsoft Store
 // (MSIX) packages see %APPDATA% virtualized: what they write there is kept
 // in their own folder under %LOCALAPPDATA%\Packages, named after the
-// publisher (see expandDir in bookmarks.js for the "*").
+// publisher (see expandDir in bookmarks.js for the "*"). Chrome and its
+// Beta, Dev and Canary ("SxS") channels are installed for all users under
+// Program Files or for one user under %LOCALAPPDATA%.
 function bookmarkStores() {
   const path = require('path');
   const local = process.env.LOCALAPPDATA, roaming = process.env.APPDATA;
+  const programDirs = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], local].filter(Boolean);
+  const exes = (file) => programDirs.map((d) => path.join(d, file));
   const stores = [];
-  const add = (browser, engine, base, dir, install) => { if (base) stores.push({ browser, engine, dir: path.join(base, dir), install }); };
-  add('Chrome', 'chromium', local, 'Google/Chrome/User Data');
-  add('Edge', 'chromium', local, 'Microsoft/Edge/User Data');
-  add('Brave', 'chromium', local, 'BraveSoftware/Brave-Browser/User Data');
+  const add = (browser, engine, base, dir, install, programs = []) => {
+    if (base) stores.push({ browser, engine, dir: path.join(base, dir), install, programs });
+  };
+  add('Chrome', 'chromium', local, 'Google/Chrome/User Data', undefined, exes('Google/Chrome/Application/chrome.exe'));
+  add('Chrome Beta', 'chromium', local, 'Google/Chrome Beta/User Data', undefined, exes('Google/Chrome Beta/Application/chrome.exe'));
+  add('Chrome Dev', 'chromium', local, 'Google/Chrome Dev/User Data', undefined, exes('Google/Chrome Dev/Application/chrome.exe'));
+  add('Chrome Canary', 'chromium', local, 'Google/Chrome SxS/User Data', undefined, exes('Google/Chrome SxS/Application/chrome.exe'));
+  add('Edge', 'chromium', local, 'Microsoft/Edge/User Data', undefined, exes('Microsoft/Edge/Application/msedge.exe'));
+  add('Brave', 'chromium', local, 'BraveSoftware/Brave-Browser/User Data', undefined, exes('BraveSoftware/Brave-Browser/Application/brave.exe'));
   add('Vivaldi', 'chromium', local, 'Vivaldi/User Data');
   add('Chromium', 'chromium', local, 'Chromium/User Data');
   add('Opera', 'chromium', roaming, 'Opera Software/Opera Stable');
   add('Opera GX', 'chromium', roaming, 'Opera Software/Opera GX Stable');
-  add('Firefox', 'firefox', roaming, 'Mozilla/Firefox');
+  add('Firefox', 'firefox', roaming, 'Mozilla/Firefox', undefined, exes('Mozilla Firefox/firefox.exe'));
   add('Firefox', 'firefox', local, 'Packages/Mozilla.Firefox_*/LocalCache/Roaming/Mozilla/Firefox', 'Microsoft Store');
   add('LibreWolf', 'firefox', roaming, 'librewolf');
   add('Zen', 'firefox', roaming, 'zen');
   return stores;
+}
+
+// The browsers whose data folder an administrator moved with the
+// UserDataDir policy (in the registry, for all users or for this one): the
+// bookmark import cannot find it, which the log says. Only whether the
+// policy is set, never its value.
+function browserPolicies() {
+  const { execFileSync } = require('child_process');
+  const keys = [['Chrome', 'Google\\Chrome'], ['Edge', 'Microsoft\\Edge'], ['Brave', 'BraveSoftware\\Brave']];
+  return keys.filter(([, key]) => ['HKLM', 'HKCU'].some((hive) => {
+    try {
+      execFileSync('reg', ['query', `${hive}\\SOFTWARE\\Policies\\${key}`, '/v', 'UserDataDir'],
+        { stdio: 'ignore', windowsHide: true, timeout: 5000 });
+      return true;
+    } catch {
+      return false;   // not set (reg exits with 1), or reg not available
+    }
+  })).map(([browser]) => browser);
 }
 
 // ---------- module ----------
@@ -534,6 +562,7 @@ module.exports = win32 ? {
   ownsForeground,
   memoryUsage,
   bookmarkStores,
+  browserPolicies,
 } : {
   // Without the native API only the parts that do not need it remain.
   ...generic,
@@ -542,4 +571,5 @@ module.exports = win32 ? {
   opacity: 'native',
   memoryUsage,
   bookmarkStores,
+  browserPolicies,
 };

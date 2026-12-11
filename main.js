@@ -1434,10 +1434,19 @@ function bookmarkStores() {
   }
   return platform.bookmarkStores();
 }
+// The browsers whose data folder is moved by a policy, checked once, for
+// the log only (none in tests).
+let browserPolicies = null;
+function policiesForLog() {
+  if (browserPolicies === null) {
+    try { browserPolicies = TEST_DIR ? [] : platform.browserPolicies(); } catch { browserPolicies = []; }
+  }
+  return browserPolicies;
+}
 handle('bookmarks:sources', () => {
-  let denied = [], empty = [], problems = [];
+  let denied = [], empty = [], problems = [], notes = [], missing = [];
   try {
-    ({ sources: bookmarkSources, denied, empty, problems } = bookmarks.listSources(bookmarkStores()));
+    ({ sources: bookmarkSources, denied, empty, problems, notes, missing } = bookmarks.listSources(bookmarkStores()));
   } catch (err) {
     logError(`bookmarks: cannot list the sources: ${err?.stack || err}`);
     bookmarkSources = [];
@@ -1450,6 +1459,15 @@ handle('bookmarks:sources', () => {
   const browserName = (e) => `${e.browser}${e.install ? ` (${e.install})` : ''}`;
   for (const e of empty) log(`bookmarks: ${browserName(e)} data folder found, ${e.reason}`);
   for (const e of problems) log(`bookmarks: ${browserName(e)}: ${e.problem}`);
+  // What the data folders have (profiles numbered, files by kind), and
+  // the browsers whose data folder is not where it is looked for.
+  for (const e of notes) log(`bookmarks: ${browserName(e)}: ${e.note}`);
+  if (missing.length) {
+    log(`bookmarks: no data folder for ${missing.map((m) => (m.program ? `${m.browser} (program found)` : m.browser)).join(', ')}`);
+  }
+  if (verboseLog()) {
+    for (const b of policiesForLog()) log(`bookmarks: ${b} data folder moved by the UserDataDir policy`);
+  }
   return {
     sources: bookmarkSources.map(({ id, browser, profile }) => ({ id, browser, profile })),
     denied,
@@ -1468,7 +1486,8 @@ handle('bookmarks:read', (_e, id) => {
     log(`bookmarks: read ${sourceName(source)}, ${countBookmarks(tree)} bookmarks`);
     return { tree };
   } catch (err) {
-    logError(`bookmarks: cannot read ${source.browser} (${source.file}): ${err?.stack || err}`);
+    // Neither the path nor the message of the error, which may have it.
+    logError(`bookmarks: cannot read ${source.browser}: ${bookmarks.errorReason(err)}`);
     return { error: true, denied: bookmarks.isDenied(err) };
   }
 });
