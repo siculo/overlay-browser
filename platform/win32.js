@@ -493,12 +493,15 @@ function memoryUsage(metrics) {
 
 // ---------- browsers ----------
 
-// Data folders of the browsers, for the bookmark import.
+// Data folders of the browsers, for the bookmark import. Microsoft Store
+// (MSIX) packages see %APPDATA% virtualized: what they write there is kept
+// in their own folder under %LOCALAPPDATA%\Packages, named after the
+// publisher (see expandDir in bookmarks.js for the "*").
 function bookmarkStores() {
   const path = require('path');
   const local = process.env.LOCALAPPDATA, roaming = process.env.APPDATA;
   const stores = [];
-  const add = (browser, engine, base, dir) => { if (base) stores.push({ browser, engine, dir: path.join(base, dir) }); };
+  const add = (browser, engine, base, dir, install) => { if (base) stores.push({ browser, engine, dir: path.join(base, dir), install }); };
   add('Chrome', 'chromium', local, 'Google/Chrome/User Data');
   add('Edge', 'chromium', local, 'Microsoft/Edge/User Data');
   add('Brave', 'chromium', local, 'BraveSoftware/Brave-Browser/User Data');
@@ -507,6 +510,7 @@ function bookmarkStores() {
   add('Opera', 'chromium', roaming, 'Opera Software/Opera Stable');
   add('Opera GX', 'chromium', roaming, 'Opera Software/Opera GX Stable');
   add('Firefox', 'firefox', roaming, 'Mozilla/Firefox');
+  add('Firefox', 'firefox', local, 'Packages/Mozilla.Firefox_*/LocalCache/Roaming/Mozilla/Firefox', 'Microsoft Store');
   add('LibreWolf', 'firefox', roaming, 'librewolf');
   add('Zen', 'firefox', roaming, 'zen');
   return stores;

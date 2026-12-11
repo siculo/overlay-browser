@@ -273,20 +273,20 @@ function bookmarkStores() {
   const home = require('os').homedir();
   const config = process.env.XDG_CONFIG_HOME || path.join(home, '.config');
   const stores = [];
-  const add = (browser, engine, dir) => stores.push({ browser, engine, dir });
+  const add = (browser, engine, dir, install) => stores.push({ browser, engine, dir, install });
   add('Chrome', 'chromium', path.join(config, 'google-chrome'));
-  add('Chrome', 'chromium', path.join(home, '.var/app/com.google.Chrome/config/google-chrome'));
+  add('Chrome', 'chromium', path.join(home, '.var/app/com.google.Chrome/config/google-chrome'), 'Flatpak');
   add('Edge', 'chromium', path.join(config, 'microsoft-edge'));
   add('Brave', 'chromium', path.join(config, 'BraveSoftware/Brave-Browser'));
-  add('Brave', 'chromium', path.join(home, '.var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser'));
+  add('Brave', 'chromium', path.join(home, '.var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser'), 'Flatpak');
   add('Vivaldi', 'chromium', path.join(config, 'vivaldi'));
   add('Chromium', 'chromium', path.join(config, 'chromium'));
-  add('Chromium', 'chromium', path.join(home, 'snap/chromium/common/chromium'));
-  add('Chromium', 'chromium', path.join(home, '.var/app/org.chromium.Chromium/config/chromium'));
+  add('Chromium', 'chromium', path.join(home, 'snap/chromium/common/chromium'), 'Snap');
+  add('Chromium', 'chromium', path.join(home, '.var/app/org.chromium.Chromium/config/chromium'), 'Flatpak');
   add('Opera', 'chromium', path.join(config, 'opera'));
   add('Firefox', 'firefox', path.join(home, '.mozilla/firefox'));
-  add('Firefox', 'firefox', path.join(home, 'snap/firefox/common/.mozilla/firefox'));
-  add('Firefox', 'firefox', path.join(home, '.var/app/org.mozilla.firefox/.mozilla/firefox'));
+  add('Firefox', 'firefox', path.join(home, 'snap/firefox/common/.mozilla/firefox'), 'Snap');
+  add('Firefox', 'firefox', path.join(home, '.var/app/org.mozilla.firefox/.mozilla/firefox'), 'Flatpak');
   add('LibreWolf', 'firefox', path.join(home, '.librewolf'));
   return stores;
 }

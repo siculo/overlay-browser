@@ -201,3 +201,61 @@ test('Firefox: profiles.ini, relative and absolute paths, places.sqlite read', (
   assert.deepEqual(readSource(sources[0]), expected);
   assert.deepEqual(readSource(sources[1]), expected);
 });
+
+test('Firefox: Microsoft Store folders matched with "*", case ignored, each a source', (t) => {
+  const dir = tmpDir(t);
+  const pkg = (name) => path.join(dir, 'Packages', name, 'LocalCache', 'Roaming', 'Mozilla', 'Firefox');
+  for (const name of ['Mozilla.Firefox_n80bbvh6b1yt2', 'mozilla.firefox_other']) {
+    makePlaces(path.join(pkg(name), 'Profiles', 'x.default-release', 'places.sqlite'));
+    write(path.join(pkg(name), 'profiles.ini'), '[Profile0]\nName=default-release\nIsRelative=1\nPath=Profiles/x.default-release\n');
+  }
+  write(path.join(dir, 'Packages', 'Mozilla.FirefoxBeta_x', 'LocalCache', 'Roaming', 'Mozilla', 'Firefox', 'profiles.ini'), '');
+  write(path.join(dir, 'Packages', 'Mozilla.Firefox_file'), 'not a folder');
+
+  const { sources, empty } = listSources([
+    { browser: 'Firefox', engine: 'firefox', dir: path.join(dir, 'Packages', 'Mozilla.Firefox_*', 'LocalCache', 'Roaming', 'Mozilla', 'Firefox'), install: 'Microsoft Store' },
+    { browser: 'Missing', engine: 'firefox', dir: path.join(dir, 'Nope', 'Mozilla.Firefox_*', 'Firefox') },
+  ]);
+  assert.deepEqual(sources.map((s) => s.file).sort(), [
+    path.join(pkg('Mozilla.Firefox_n80bbvh6b1yt2'), 'Profiles', 'x.default-release', 'places.sqlite'),
+    path.join(pkg('mozilla.firefox_other'), 'Profiles', 'x.default-release', 'places.sqlite'),
+  ].sort());
+  assert.deepEqual(sources.map((s) => s.profile), ['default-release', 'default-release']);
+  assert.deepEqual(empty, []);
+  assert.equal(readSource(sources[0])[0].root, 'bar');
+});
+
+test('listSources: a profile listed by two installations is one source', (t) => {
+  const dir = tmpDir(t);
+  const profile = path.join(dir, 'shared.profile');
+  makePlaces(path.join(profile, 'places.sqlite'));
+  for (const ff of ['a', 'b']) write(path.join(dir, ff, 'profiles.ini'), `[Profile0]\nName=shared\nIsRelative=0\nPath=${profile}\n`);
+  const { sources } = listSources([
+    { browser: 'Firefox', engine: 'firefox', dir: path.join(dir, 'a') },
+    { browser: 'Firefox', engine: 'firefox', dir: path.join(dir, 'b') },
+  ]);
+  assert.equal(sources.length, 1);
+  assert.equal(sources[0].profile, null);
+});
+
+test('listSources: data folders without bookmarks are reported with the reason', (t) => {
+  const dir = tmpDir(t);
+  fs.mkdirSync(path.join(dir, 'noini'));
+  write(path.join(dir, 'nosection', 'profiles.ini'), '[General]\nStartWithLastProfile=1\n');
+  write(path.join(dir, 'noplaces', 'profiles.ini'), '[Profile0]\nName=p\nIsRelative=1\nPath=Profiles/p\n');
+  fs.mkdirSync(path.join(dir, 'edge', 'Default'), { recursive: true });
+  const { sources, empty } = listSources([
+    { browser: 'Firefox', engine: 'firefox', dir: path.join(dir, 'noini') },
+    { browser: 'Firefox', engine: 'firefox', dir: path.join(dir, 'nosection'), install: 'Microsoft Store' },
+    { browser: 'Zen', engine: 'firefox', dir: path.join(dir, 'noplaces') },
+    { browser: 'Edge', engine: 'chromium', dir: path.join(dir, 'edge') },
+    { browser: 'Missing', engine: 'firefox', dir: path.join(dir, 'nope') },
+  ]);
+  assert.deepEqual(sources, []);
+  assert.deepEqual(empty, [
+    { browser: 'Firefox', install: null, reason: 'no profiles.ini' },
+    { browser: 'Firefox', install: 'Microsoft Store', reason: 'no profile in profiles.ini' },
+    { browser: 'Zen', install: null, reason: 'no profile with places.sqlite' },
+    { browser: 'Edge', install: null, reason: 'no profile with Bookmarks' },
+  ]);
+});
