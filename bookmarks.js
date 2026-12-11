@@ -6,8 +6,13 @@
 // (bookmarkStores, see platform/index.js); here it is turned into sources,
 // one per browser profile, and read:
 //   - Chromium browsers (Chrome, Edge, Brave, Vivaldi, Opera...): the
-//     Bookmarks JSON file of each profile; the profile names are in the
-//     Local State file of the user data folder.
+//     Bookmarks JSON file of each profile, and AccountBookmarks, where
+//     Chrome keeps the bookmarks of the Google account the user is signed
+//     in to without sync; the profile names are in the Local State file of
+//     the user data folder. Chrome also writes encrypted copies of both
+//     (EncryptedBookmarks2, EncryptedAccountBookmarks2; on Windows with
+//     "v20" app-bound encryption, which other apps cannot read): they are
+//     not read, only noted in the log when they are all a browser has.
 //   - Firefox and its derivatives: the places.sqlite database of each
 //     profile (profiles.ini lists them, and the database of each profile
 //     group of Firefox's profile manager). Firefox keeps it open and writes
@@ -40,19 +45,31 @@ const isWebUrl = (url) => typeof url === 'string' && /^https?:\/\//i.test(url);
 
 // ---------- sources ----------
 
+// The bookmark files of a Chromium profile folder: its own and those of
+// the account it is signed in to (see readChromium), and their encrypted
+// copies, which are not read.
+const CHROMIUM_FILES = ['Bookmarks', 'AccountBookmarks'];
+const CHROMIUM_ENCRYPTED = ['EncryptedBookmarks2', 'EncryptedAccountBookmarks2'];
+const hasAny = (dir, files) => files.some((f) => exists(path.join(dir, f)));
+
 // Chromium: the profiles of a user data folder that have bookmarks, named
-// as in the browser (Local State), the default one first. Older Opera
-// versions keep a single profile in the folder itself.
+// as in the browser (Local State), the default one first, { profiles,
+// reason } as for Firefox. A source's file is the profile's Bookmarks
+// file, also when only AccountBookmarks is there. Older Opera versions
+// keep a single profile in the folder itself.
 function chromiumProfiles(dir) {
-  if (exists(path.join(dir, 'Bookmarks'))) return [{ profile: null, file: path.join(dir, 'Bookmarks') }];
+  if (hasAny(dir, CHROMIUM_FILES)) return { profiles: [{ profile: null, file: path.join(dir, 'Bookmarks') }] };
   let info = {};
   try { info = readJson(path.join(dir, 'Local State')).profile?.info_cache ?? {}; } catch { /* no names */ }
   let names;
-  try { names = fs.readdirSync(dir); } catch (err) { if (isDenied(err)) throw err; return []; }
-  return names
-    .filter((n) => (n === 'Default' || /^Profile \d+$/.test(n)) && exists(path.join(dir, n, 'Bookmarks')))
+  try { names = fs.readdirSync(dir); } catch (err) { if (isDenied(err)) throw err; names = []; }
+  const folders = names.filter((n) => n === 'Default' || /^Profile \d+$/.test(n));
+  const profiles = folders
+    .filter((n) => hasAny(path.join(dir, n), CHROMIUM_FILES))
     .sort((a, b) => (a === 'Default' ? -1 : b === 'Default' ? 1 : Number(a.slice(8)) - Number(b.slice(8))))
     .map((n) => ({ profile: info[n]?.name || n, file: path.join(dir, n, 'Bookmarks') }));
+  const encrypted = [dir, ...folders.map((n) => path.join(dir, n))].some((d) => hasAny(d, CHROMIUM_ENCRYPTED));
+  return { profiles, reason: encrypted ? 'only encrypted bookmarks' : 'no profile with Bookmarks' };
 }
 
 // Firefox: the profiles that have bookmarks, { profiles, reason, problems }:
@@ -157,7 +174,7 @@ function listSources(stores) {
       let found;
       try {
         found = engine === 'chromium'
-          ? { profiles: chromiumProfiles(d), reason: 'no profile with Bookmarks' }
+          ? chromiumProfiles(d)
           : firefoxProfiles(d);
       } catch (err) {
         if (!isDenied(err)) throw err;
@@ -216,15 +233,27 @@ const CHROMIUM_ROOTS = [['bookmark_bar', 'bar'], ['other', 'other'], ['synced', 
 // the user's language; its trash and pinboards are left out.
 const OPERA_ROOTS = ['speedDial', 'unsorted', 'userRoot'];
 
+// A Chromium profile's bookmarks: those of the Google account it is
+// signed in to without sync (AccountBookmarks, next to the Bookmarks
+// file), then its own (Bookmarks). Chrome shows the two together, so each
+// top folder (bar, other, mobile) has the children of both. Either file
+// can be missing, not both.
 function readChromium(file) {
-  const roots = readJson(file).roots ?? {};
+  const files = [path.join(path.dirname(file), 'AccountBookmarks'), file].filter(exists);
+  if (!files.length) readJson(file);   // throws the error of the missing file
+  const all = files.map((f) => readJson(f).roots ?? {});
   const convert = (n) => (n.type === 'folder'
     ? { title: n.name || '', children: (n.children ?? []).map(convert) }
     : { title: n.name || '', url: n.url });
-  const custom = roots.custom_root ?? {};
   return prune([
-    ...CHROMIUM_ROOTS.filter(([key]) => roots[key]).map(([key, root]) => ({ ...convert(roots[key]), root })),
-    ...OPERA_ROOTS.filter((key) => custom[key]?.type === 'folder').map((key) => convert(custom[key])),
+    ...CHROMIUM_ROOTS.filter(([key]) => all.some((r) => r[key])).map(([key, root]) => {
+      const folders = all.map((r) => r[key]).filter(Boolean).map(convert);
+      return { title: folders[0].title, root, children: folders.flatMap((f) => f.children ?? []) };
+    }),
+    ...all.flatMap((roots) => {
+      const custom = roots.custom_root ?? {};
+      return OPERA_ROOTS.filter((key) => custom[key]?.type === 'folder').map((key) => convert(custom[key]));
+    }),
   ]);
 }
 
