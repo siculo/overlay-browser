@@ -112,6 +112,7 @@ Besides the settings described in the other sections (shortcut, hide on blur, un
 - Sources: one per browser profile, from the folders given by `platform.bookmarkStores()`:
   - Chromium browsers: `Bookmarks` JSON + profile names from `Local State`; Opera also with its Speed Dials and other `custom_root` folders.
   - Firefox and derivatives: `profiles.ini` + `places.sqlite`, read from a temporary copy with its `-wal` through `node:sqlite`, so it works with Firefox open.
+  - Firefox's profile manager (profile groups): the profiles it creates are not in `profiles.ini`, only in the `Profiles` table (`path`, `name`) of `Profile Groups/<StoreID>.sqlite`, read the same way. Only the groups whose `StoreID` is in `profiles.ini` are read: Firefox creates the database also for those who never use the profile manager. `path` is relative to the data folder (with `\` on Windows) or absolute; a profile in both is one source, named as in the database (as Firefox shows it). A group that cannot be read leaves the profiles of `profiles.ini`, and is logged.
   - A browser can be installed more than once (Snap and Flatpak on Linux, Microsoft Store on Windows): each installation's profiles are sources, named by profile when the browser has several; a profile listed by two installations is one source.
   - A part of a folder can have a `*` (`expandDir`): the Microsoft Store package folders, named after the publisher.
   - Folders found without bookmarks to read are returned as `empty` with the reason, for the log (see [diagnostics.md](diagnostics.md)).

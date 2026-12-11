@@ -259,3 +259,60 @@ test('listSources: data folders without bookmarks are reported with the reason',
     { browser: 'Edge', install: null, reason: 'no profile with Bookmarks' },
   ]);
 });
+
+// ---------- Firefox profile groups ----------
+
+// A profile group's database, as Firefox's profile manager writes it.
+function makeGroup(file, profiles) {
+  const { DatabaseSync } = require('node:sqlite');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  db.exec(`CREATE TABLE Profiles (id INTEGER NOT NULL, path TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+    avatar TEXT NOT NULL, themeId TEXT NOT NULL, themeFg TEXT NOT NULL, themeBg TEXT NOT NULL, PRIMARY KEY(id))`);
+  const insert = db.prepare("INSERT INTO Profiles VALUES (?, ?, ?, '', '', '', '')");
+  profiles.forEach(([p, name], i) => insert.run(i + 1, p, name));
+  return db;
+}
+
+test('Firefox: the profiles of a profile group, only in its database, named as there', (t) => {
+  const dir = tmpDir(t);
+  const ff = path.join(dir, 'firefox');
+  const abs = path.join(dir, 'elsewhere', 'abs.profile');
+  for (const p of ['orig.default-release', 'new.Profile 1', 'old.default', 'unused.Unused']) {
+    makePlaces(path.join(ff, 'Profiles', p, 'places.sqlite'));
+  }
+  makePlaces(path.join(abs, 'places.sqlite'));
+  write(path.join(ff, 'profiles.ini'), [
+    '[Profile0]', 'Name=default-release', 'IsRelative=1', 'Path=Profiles/orig.default-release', 'StoreID=abc123', 'ShowSelector=1', '',
+    '[Profile1]', 'Name=default', 'IsRelative=1', 'Path=Profiles/old.default', 'Default=1', '',
+  ].join('\n'));
+  // Windows writes "\" in path; a profile with no places.sqlite is left out.
+  const db = makeGroup(path.join(ff, 'Profile Groups', 'abc123.sqlite'), [
+    ['Profiles\\orig.default-release', 'Original profile'],
+    ['Profiles\\new.Profile 1', 'Work'],
+    [abs, 'Absolute'],
+    ['Profiles/missing', 'Missing'],
+  ]);
+  // Created by Firefox for everyone, but not named in profiles.ini: not read.
+  makeGroup(path.join(ff, 'Profile Groups', 'other.sqlite'), [['Profiles/unused.Unused', 'Unused']]).close();
+  // The database left open in WAL mode, the rows in its -wal, as Firefox does.
+  db.exec('PRAGMA wal_autocheckpoint = 0; PRAGMA journal_mode = WAL;');
+  db.exec("UPDATE Profiles SET name = 'Work (renamed)' WHERE id = 2");
+  let result;
+  try { result = listSources([{ browser: 'Firefox', engine: 'firefox', dir: ff }]); } finally { db.close(); }
+  const { sources, problems } = result;
+  assert.deepEqual(sources.map((s) => s.profile), ['Original profile', 'default', 'Work (renamed)', 'Absolute']);
+  assert.equal(sources[2].file, path.join(ff, 'Profiles', 'new.Profile 1', 'places.sqlite'));
+  assert.deepEqual(problems, []);
+});
+
+test('Firefox: a profile group that cannot be read leaves the profiles of profiles.ini', (t) => {
+  const dir = tmpDir(t);
+  const ff = path.join(dir, 'firefox');
+  makePlaces(path.join(ff, 'Profiles', 'a.default', 'places.sqlite'));
+  write(path.join(ff, 'profiles.ini'), '[Profile0]\nName=default\nIsRelative=1\nPath=Profiles/a.default\nStoreID=bad\n');
+  write(path.join(ff, 'Profile Groups', 'bad.sqlite'), 'not a database');
+  const { sources, problems } = listSources([{ browser: 'Firefox', engine: 'firefox', dir: ff, install: 'Snap' }]);
+  assert.equal(sources.length, 1);
+  assert.deepEqual(problems, [{ browser: 'Firefox', install: 'Snap', problem: 'profile group cannot be read' }]);
+});

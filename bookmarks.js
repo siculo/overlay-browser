@@ -9,7 +9,8 @@
 //     Bookmarks JSON file of each profile; the profile names are in the
 //     Local State file of the user data folder.
 //   - Firefox and its derivatives: the places.sqlite database of each
-//     profile (profiles.ini lists them). Firefox keeps it open and writes
+//     profile (profiles.ini lists them, and the database of each profile
+//     group of Firefox's profile manager). Firefox keeps it open and writes
 //     its recent changes to places.sqlite-wal: both are copied to a
 //     temporary folder and the copy is read with node:sqlite (included in
 //     Electron), so a running Firefox is neither disturbed nor blocking.
@@ -54,8 +55,18 @@ function chromiumProfiles(dir) {
     .map((n) => ({ profile: info[n]?.name || n, file: path.join(dir, n, 'Bookmarks') }));
 }
 
-// Firefox: the profiles listed in profiles.ini that have bookmarks. When
-// there are none, `reason` says why, for the diagnostic log.
+// Firefox: the profiles that have bookmarks, { profiles, reason, problems }:
+// when there are none, `reason` says why; `problems` lists what could not
+// be read; both for the diagnostic log.
+//
+// The profiles are those of profiles.ini, plus those of the profile groups
+// of Firefox's profile manager: a profile of profiles.ini with a StoreID
+// belongs to a group, whose profiles are in the Profiles table (path, name)
+// of "Profile Groups/<StoreID>.sqlite"; those created with the profile
+// manager are only there. path is relative to the data folder (with "\"
+// on Windows) or absolute; name is the one Firefox shows. Firefox creates
+// the database even for those who never use the profile manager: only the
+// groups named in profiles.ini are read.
 function firefoxProfiles(dir) {
   let ini;
   try { ini = fs.readFileSync(path.join(dir, 'profiles.ini'), 'utf8'); } catch (err) {
@@ -72,13 +83,38 @@ function firefoxProfiles(dir) {
   }
   const listed = sections.filter((s) => /^Profile\d+$/.test(s.section) && s.Path);
   if (!listed.length) return { profiles: [], reason: 'no profile in profiles.ini' };
-  const profiles = listed
-    .map((s) => {
-      const p = s.IsRelative === '0' ? s.Path : path.join(dir, s.Path);
-      return { profile: s.Name || path.basename(p), file: path.join(p, 'places.sqlite') };
-    })
-    .filter((p) => exists(p.file));
-  return { profiles, reason: 'no profile with places.sqlite' };
+  const profiles = listed.map((s) => {
+    const p = s.IsRelative === '0' ? s.Path : path.join(dir, s.Path);
+    return { profile: s.Name || path.basename(p), dir: p };
+  });
+  const problems = [];
+  for (const id of new Set(listed.map((s) => s.StoreID).filter((id) => /^[\w-]+$/.test(id ?? '')))) {
+    const db = path.join(dir, 'Profile Groups', `${id}.sqlite`);
+    if (!exists(db)) continue;
+    let rows;
+    try {
+      rows = queryCopy(db, 'SELECT path, name FROM Profiles ORDER BY id');
+    } catch {
+      problems.push('profile group cannot be read');
+      continue;
+    }
+    for (const r of rows) {
+      if (typeof r.path !== 'string' || !r.path) continue;
+      const rel = r.path.replace(/\\/g, '/');
+      const p = path.isAbsolute(rel) ? rel : path.join(dir, rel);
+      const name = typeof r.name === 'string' && r.name ? r.name : null;
+      const known = profiles.find((x) => path.resolve(x.dir) === path.resolve(p));
+      if (known) known.profile = name ?? known.profile;
+      else profiles.push({ profile: name ?? path.basename(p), dir: p });
+    }
+  }
+  return {
+    profiles: profiles
+      .map((x) => ({ profile: x.profile, file: path.join(x.dir, 'places.sqlite') }))
+      .filter((x) => exists(x.file)),
+    reason: 'no profile with places.sqlite',
+    problems,
+  };
 }
 
 // The folders a store stands for: its dir as is, or, when a part of it
@@ -100,16 +136,19 @@ function expandDir(dir) {
   return dirs;
 }
 
-// The sources found on this system, { sources, denied, empty }: the
-// sources are { id, browser, profile, engine, file }, `profile` null when
-// the browser has only one profile; `denied` names the browsers whose data
-// the system does not let us read; `empty` lists the data folders found
-// without any bookmarks to read, { browser, install, reason }, for the
-// diagnostic log (install: the store's, e.g. 'Microsoft Store', or null).
+// The sources found on this system, { sources, denied, empty, problems }:
+// the sources are { id, browser, profile, engine, file }, `profile` null
+// when the browser has only one profile; `denied` names the browsers whose
+// data the system does not let us read; for the diagnostic log, `empty`
+// lists the data folders found without any bookmarks to read, { browser,
+// install, reason }, and `problems` what could not be read in a data
+// folder whose other profiles are still listed, { browser, install,
+// problem } (install: the store's, e.g. 'Microsoft Store', or null).
 function listSources(stores) {
   const sources = [];
   const denied = new Set();
   const empty = [];
+  const problems = [];
   const files = new Set();
   for (const { browser, engine, dir, install = null } of stores) {
     if (engine !== 'chromium' && engine !== 'firefox') continue;
@@ -125,6 +164,7 @@ function listSources(stores) {
         denied.add(browser);
         continue;
       }
+      for (const problem of found.problems ?? []) problems.push({ browser, install, problem });
       if (!found.profiles.length) empty.push({ browser, install, reason: found.reason });
       for (const p of found.profiles) {
         // A profile listed by two installations (absolute paths) once.
@@ -151,6 +191,7 @@ function listSources(stores) {
     // Not when another installation of the same browser can be read.
     denied: [...denied].filter((b) => !count.has(b)).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })),
     empty,
+    problems,
   };
 }
 
@@ -189,37 +230,44 @@ function readChromium(file) {
 
 const FIREFOX_ROOTS = [['toolbar_____', 'bar'], ['menu________', 'menu'], ['unfiled_____', 'other'], ['mobile______', 'mobile']];
 
-function readFirefox(file) {
+// The rows of a query on a copy of an SQLite database of Firefox (with its
+// -wal, where Firefox writes its recent changes): Firefox keeps the
+// database open, and is neither disturbed nor blocking.
+function queryCopy(file, sql) {
   const { DatabaseSync } = require('node:sqlite');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'overlay-browser-bookmarks-'));
   let db;
   try {
-    const copy = path.join(tmp, 'places.sqlite');
+    const copy = path.join(tmp, 'copy.sqlite');
     fs.copyFileSync(file, copy);
     if (exists(file + '-wal')) fs.copyFileSync(file + '-wal', copy + '-wal');
     // Not read-only: opening applies the -wal copy to the database.
     db = new DatabaseSync(copy);
-    const rows = db.prepare(
-      `SELECT b.id, b.type, b.parent, b.title, b.guid, p.url
-         FROM moz_bookmarks b LEFT JOIN moz_places p ON p.id = b.fk
-        ORDER BY b.parent, b.position`).all();
-    const children = new Map();   // parent id -> rows
-    for (const r of rows) {
-      if (!children.has(r.parent)) children.set(r.parent, []);
-      children.get(r.parent).push(r);
-    }
-    // type 1: bookmark, 2: folder, 3: separator
-    const convert = (r) => (r.type === 2
-      ? { title: r.title || '', children: (children.get(r.id) ?? []).map(convert) }
-      : { title: r.title || '', url: r.type === 1 ? r.url : null });
-    const byGuid = new Map(rows.map((r) => [r.guid, r]));
-    return prune(FIREFOX_ROOTS
-      .filter(([guid]) => byGuid.has(guid))
-      .map(([guid, root]) => ({ ...convert(byGuid.get(guid)), root })));
+    return db.prepare(sql).all();
   } finally {
     try { db?.close(); } catch { /* already closed */ }
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+}
+
+function readFirefox(file) {
+  const rows = queryCopy(file,
+    `SELECT b.id, b.type, b.parent, b.title, b.guid, p.url
+       FROM moz_bookmarks b LEFT JOIN moz_places p ON p.id = b.fk
+      ORDER BY b.parent, b.position`);
+  const children = new Map();   // parent id -> rows
+  for (const r of rows) {
+    if (!children.has(r.parent)) children.set(r.parent, []);
+    children.get(r.parent).push(r);
+  }
+  // type 1: bookmark, 2: folder, 3: separator
+  const convert = (r) => (r.type === 2
+    ? { title: r.title || '', children: (children.get(r.id) ?? []).map(convert) }
+    : { title: r.title || '', url: r.type === 1 ? r.url : null });
+  const byGuid = new Map(rows.map((r) => [r.guid, r]));
+  return prune(FIREFOX_ROOTS
+    .filter(([guid]) => byGuid.has(guid))
+    .map(([guid, root]) => ({ ...convert(byGuid.get(guid)), root })));
 }
 
 function readSource(source) {
