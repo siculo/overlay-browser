@@ -130,6 +130,48 @@ test('Chromium: profiles named from Local State, Default first, bookmarks read',
   ]);
 });
 
+test('Chromium: account bookmarks (AccountBookmarks) read with the profile\'s own, also alone', (t) => {
+  const dir = tmpDir(t);
+  const chrome = path.join(dir, 'chrome');
+  const account = (name) => ({ roots: {
+    bookmark_bar: { type: 'folder', name: 'Bar', children: [{ type: 'url', name, url: 'https://account.example/' }] },
+    other: { type: 'folder', name: 'Other', children: [] },
+  } });
+  write(path.join(chrome, 'Default', 'Bookmarks'), chromiumBookmarks('def'));
+  write(path.join(chrome, 'Default', 'AccountBookmarks'), account('acc'));
+  write(path.join(chrome, 'Default', 'EncryptedBookmarks2'), 'v20...');
+  write(path.join(chrome, 'Profile 1', 'AccountBookmarks'), account('only'));
+
+  const { sources, empty } = listSources([{ browser: 'Chrome', engine: 'chromium', dir: chrome }]);
+  assert.deepEqual(empty, []);
+  assert.deepEqual(sources.map((s) => [s.profile, path.relative(chrome, s.file)]), [
+    ['Default', path.join('Default', 'Bookmarks')], ['Profile 1', path.join('Profile 1', 'Bookmarks')],
+  ]);
+  // The account's first, in the same top folders.
+  assert.deepEqual(readSource(sources[0]), [
+    { title: 'Bar', root: 'bar', children: [
+      { title: 'acc', url: 'https://account.example/' }, { title: 'def', url: 'https://bar.example/' },
+    ] },
+    { title: 'Other', root: 'other', children: [{ title: 'Sub', children: [{ title: 'S', url: 'https://sub.example/' }] }] },
+    { title: 'Speed Dials', children: [{ title: 'Dial', url: 'https://dial.example/' }] },
+  ]);
+  assert.deepEqual(readSource(sources[1]), [
+    { title: 'Bar', root: 'bar', children: [{ title: 'only', url: 'https://account.example/' }] },
+  ]);
+  // Both files gone since the list was made: the error of the missing file.
+  fs.rmSync(path.join(chrome, 'Profile 1'), { recursive: true });
+  assert.throws(() => readSource(sources[1]), { code: 'ENOENT' });
+});
+
+test('Chromium: profiles with only encrypted bookmarks are reported as such', (t) => {
+  const dir = tmpDir(t);
+  write(path.join(dir, 'chrome', 'Default', 'EncryptedBookmarks2'), 'v20...');
+  write(path.join(dir, 'chrome', 'Profile 1', 'EncryptedAccountBookmarks2'), 'v20...');
+  const { sources, empty } = listSources([{ browser: 'Chrome', engine: 'chromium', dir: path.join(dir, 'chrome') }]);
+  assert.deepEqual(sources, []);
+  assert.deepEqual(empty, [{ browser: 'Chrome', install: null, reason: 'only encrypted bookmarks' }]);
+});
+
 test('Chromium: single-profile folder (old Opera), one profile has no name', (t) => {
   const dir = tmpDir(t);
   write(path.join(dir, 'opera', 'Bookmarks'), chromiumBookmarks('o'));
