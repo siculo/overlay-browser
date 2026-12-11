@@ -1435,9 +1435,9 @@ function bookmarkStores() {
   return platform.bookmarkStores();
 }
 handle('bookmarks:sources', () => {
-  let denied = [], empty = [];
+  let denied = [], empty = [], problems = [];
   try {
-    ({ sources: bookmarkSources, denied, empty } = bookmarks.listSources(bookmarkStores()));
+    ({ sources: bookmarkSources, denied, empty, problems } = bookmarks.listSources(bookmarkStores()));
   } catch (err) {
     logError(`bookmarks: cannot list the sources: ${err?.stack || err}`);
     bookmarkSources = [];
@@ -1445,9 +1445,11 @@ handle('bookmarks:sources', () => {
   log(`bookmarks: ${bookmarkSources.length} sources found` +
     `${bookmarkSources.length ? `: ${bookmarkSources.map(sourceName).join(', ')}` : ''}`);
   if (denied.length) log(`bookmarks: no access to the data of ${denied.join(', ')}`);
-  // Data folders without bookmarks to read: browser and reason only, no
-  // paths nor profile names.
-  for (const e of empty) log(`bookmarks: ${e.browser}${e.install ? ` (${e.install})` : ''} data folder found, ${e.reason}`);
+  // Data folders without bookmarks to read, and what could not be read:
+  // browser and reason only, no paths nor profile names.
+  const browserName = (e) => `${e.browser}${e.install ? ` (${e.install})` : ''}`;
+  for (const e of empty) log(`bookmarks: ${browserName(e)} data folder found, ${e.reason}`);
+  for (const e of problems) log(`bookmarks: ${browserName(e)}: ${e.problem}`);
   return {
     sources: bookmarkSources.map(({ id, browser, profile }) => ({ id, browser, profile })),
     denied,
