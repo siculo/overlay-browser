@@ -156,8 +156,9 @@ function listingFields(lang, l, rowNames) {
   };
   list('Feature', l.features);
   list('SearchTerm', l.searchTerms);
-  // Relative to the folder of the CSV, uploaded with it.
-  list('DesktopScreenshot', l.screenshots.map((s) => `screenshots/${lang}/${s.file}`));
+  // Paths start with the name of the folder uploaded with the CSV (store/):
+  // Partner Center refuses them relative to the CSV.
+  list('DesktopScreenshot', l.screenshots.map((s) => `store/screenshots/${lang}/${s.file}`));
   list('DesktopScreenshotCaption', l.screenshots.map((s) => s.caption));
   return fields;
 }

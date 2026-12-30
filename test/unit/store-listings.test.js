@@ -89,7 +89,7 @@ test('buildCsv: fills the listing fields, keeps the others, adds a language colu
   assert.equal(value('Title', 'zh-cn'), '浏览器');
   assert.equal(value('Description', 'zh-cn'), l.description);
   assert.equal(value('DevStudio', 'zh-cn'), 'Someone');
-  assert.equal(value('DesktopScreenshot2', 'zh-cn'), 'screenshots/zh-CN/2-map.png');
+  assert.equal(value('DesktopScreenshot2', 'zh-cn'), 'store/screenshots/zh-CN/2-map.png');
   assert.equal(value('DesktopScreenshot3', 'en-us'), '');
   assert.equal(value('DesktopScreenshotCaption1', 'en-us'), 'A site');
   assert.equal(value('Feature3', 'en-us'), '');
