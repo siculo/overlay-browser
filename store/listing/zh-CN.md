@@ -74,7 +74,7 @@ Overlay Browser 会识别你将其显示在哪款游戏上方，并显示该游�
 
 ## Screenshots
 
-说明文字，按 `screenshots/zh-CN/` 中文件的顺序排列：
+说明文字，按 `partner-center/screenshots/zh-CN/` 中文件的顺序排列：
 
 1. `1-bookmarks.png`: 每款游戏一个书签列表，自动选择
 2. `2-browse.png`: 游戏 wiki，一键即可从游戏中打开

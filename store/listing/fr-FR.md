@@ -74,7 +74,7 @@ Nouveautés de la version 1.1 :
 
 ## Screenshots
 
-Légendes, dans l'ordre des fichiers de `screenshots/fr-FR/` :
+Légendes, dans l'ordre des fichiers de `partner-center/screenshots/fr-FR/` :
 
 1. `1-bookmarks.png` : Une liste de marque-pages par jeu, choisie automatiquement
 2. `2-browse.png` : Le wiki du jeu, à une touche du jeu
