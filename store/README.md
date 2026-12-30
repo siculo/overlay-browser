@@ -51,9 +51,11 @@ and cells (IDs, developer name, logos…) are kept as they are; a new
 The script stops if a listing exceeds the limits below. A unit test fails
 when the CSV is not up to date with the listings.
 
-The screenshots are given as paths relative to `store/`
-(`screenshots/<lang>/1-site.png`): in *Import listings* choose the `store`
-folder, not only the CSV, so that Partner Center finds them.
+The screenshots are given as paths that start with the name of the folder
+imported (`store/screenshots/<lang>/1-site.png`): Partner Center refuses
+paths relative to the CSV (`screenshots/<lang>/…`). In *Import listings*
+choose *Import folder* and the `store` folder, not only the CSV, so that
+Partner Center finds them; the folder must keep its name `store`.
 
 If Partner Center's format changes (new rows or columns), export the
 listings of the current submission, save them over `listings.csv` and run
