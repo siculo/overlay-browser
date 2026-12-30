@@ -9,12 +9,16 @@ packages (only the folders in `build.files` of `package.json` do).
 store/
   README.md          this guide
   listing/<lang>.md  listing texts, one file per language of the package
-  listings.csv       the listings to import into Partner Center (listings.js)
-  listings.js        generates listings.csv from listing/<lang>.md
-  screenshots/       screenshots, one folder per language (screenshots.js)
-  screenshots.js     generates the screenshots
+  listings.js        generates partner-center/listings.csv from listing/<lang>.md
+  screenshots.js     generates partner-center/screenshots/
   privacy.md         privacy policy (its URL goes in the submission)
+  partner-center/    the folder to import into Partner Center, as it is
+    listings.csv     the listings (listings.js)
+    screenshots/     screenshots, one folder per language (screenshots.js)
 ```
+
+`partner-center/` holds only what Partner Center imports, all generated:
+nothing else goes in it.
 
 ## Submitting a version
 
@@ -27,12 +31,12 @@ store/
    interface changed.
 3. **Listings.** Update the texts of `listing/<lang>.md` (at least *What's
    new in this version*), then `npm run store-listings` to regenerate
-   `listings.csv` (see [Importing the listings](#importing-the-listings)).
+   `partner-center/listings.csv` (see [Importing the listings](#importing-the-listings)).
 4. **Partner Center**, new submission of the app:
    - *Packages*: upload the `.appx`.
    - *Store listings*: one listing per language of the package (`appx.languages`
      in `package.json`: en-US, it-IT, de-DE, es-ES, fr-FR, pt-BR, ru-RU, zh-CN):
-     import `listings.csv` with the screenshots, see below.
+     import the `partner-center` folder, see below.
    - *Properties* and *Age ratings*: see below; they rarely change between
      versions.
 5. **Submit** and wait for the certification (from a few hours to some days).
@@ -51,14 +55,17 @@ and cells (IDs, developer name, logos…) are kept as they are; a new
 The script stops if a listing exceeds the limits below. A unit test fails
 when the CSV is not up to date with the listings.
 
-The screenshots are given as paths that start with the name of the folder
-imported (`store/screenshots/<lang>/1-site.png`): Partner Center refuses
-paths relative to the CSV (`screenshots/<lang>/…`). In *Import listings*
-choose *Import folder* and the `store` folder, not only the CSV, so that
-Partner Center finds them; the folder must keep its name `store`.
+In *Import listings* choose *Import folder* and the `store/partner-center`
+folder, not only the CSV, so that Partner Center finds the screenshots.
+They are given as paths that start with the name of the folder imported
+(`partner-center/screenshots/<lang>/1-site.png`): Partner Center refuses
+paths relative to the CSV (`screenshots/<lang>/…`), so the folder must keep
+its name. Partner Center wants a single `.csv` in the folder, with the
+images; it asks for no particular name.
 
 If Partner Center's format changes (new rows or columns), export the
-listings of the current submission, save them over `listings.csv` and run
+listings of the current submission, save them over
+`partner-center/listings.csv` and run
 `npm run store-listings` again. The CSV keeps its bytes as exported (records
 ending with CRLF, line breaks inside a cell LF): `.gitattributes` keeps Git
 from converting them.

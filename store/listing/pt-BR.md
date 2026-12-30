@@ -74,7 +74,7 @@ Novidades da versão 1.1:
 
 ## Screenshots
 
-Legendas, na ordem dos arquivos em `screenshots/pt-BR/`:
+Legendas, na ordem dos arquivos em `partner-center/screenshots/pt-BR/`:
 
 1. `1-bookmarks.png`: Uma lista de favoritos para cada jogo, escolhida automaticamente
 2. `2-browse.png`: A wiki do jogo, a uma tecla de distância do jogo

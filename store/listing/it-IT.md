@@ -74,7 +74,7 @@ Novità della versione 1.1:
 
 ## Screenshots
 
-Didascalie, nell'ordine dei file in `screenshots/it-IT/`:
+Didascalie, nell'ordine dei file in `partner-center/screenshots/it-IT/`:
 
 1. `1-bookmarks.png`: Una lista di segnalibri per ogni gioco, scelta automaticamente
 2. `2-browse.png`: La wiki del gioco, a un tasto di distanza dal gioco

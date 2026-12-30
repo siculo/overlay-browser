@@ -74,7 +74,7 @@ Neu in Version 1.1:
 
 ## Screenshots
 
-Bildunterschriften, in der Reihenfolge der Dateien in `screenshots/de-DE/`:
+Bildunterschriften, in der Reihenfolge der Dateien in `partner-center/screenshots/de-DE/`:
 
 1. `1-bookmarks.png`: Eine Lesezeichenliste pro Spiel, automatisch gewählt
 2. `2-browse.png`: Das Wiki des Spiels, nur einen Tastendruck vom Spiel entfernt

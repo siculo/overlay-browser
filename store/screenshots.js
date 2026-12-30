@@ -1,5 +1,5 @@
 // Screenshots of the Microsoft Store listing, one set per language, in
-// store/screenshots/<folder>/ (the folder of the listing,
+// store/partner-center/screenshots/<folder>/ (the folder of the listing,
 // store/listing/<folder>.md). Starts the real app in test mode (see
 // test/e2e/helpers.js) with fictional games and sites (scripts/demo.js),
 // served by the app itself: no network, no real brand.
@@ -20,7 +20,7 @@ const FOLDERS = {
 };
 
 const SIZE = { width: 1366, height: 768 };
-const OUT = path.join(__dirname, 'screenshots');
+const OUT = path.join(__dirname, 'partner-center', 'screenshots');
 
 // Fictional games, each with its list of bookmarks, and the General list.
 const STARFALL = [

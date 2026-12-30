@@ -74,7 +74,7 @@ New in version 1.1:
 
 ## Screenshots
 
-Captions, in the order of the files in `screenshots/en-US/`:
+Captions, in the order of the files in `partner-center/screenshots/en-US/`:
 
 1. `1-bookmarks.png`: One list of bookmarks per game, chosen automatically
 2. `2-browse.png`: The game's wiki, a key press away from the game

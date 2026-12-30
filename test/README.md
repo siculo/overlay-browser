@@ -20,8 +20,8 @@ trace (`npx playwright show-trace trace.zip`) of the failure.
 `platform/desktop-entries.js`) and the data shipped with the app
 (locales: same keys and placeholders as `en.json`, keys used by the code
 present; predefined lists valid as described in `lists/README.md`; Store
-listings within the limits of Partner Center and `store/listings.csv` up to
-date with them, see `store/README.md`).
+listings within the limits of Partner Center and `store/partner-center/listings.csv`
+up to date with them, see `store/README.md`).
 
 ## UI tests (`test/e2e/`)
 

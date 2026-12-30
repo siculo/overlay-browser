@@ -89,7 +89,7 @@ test('buildCsv: fills the listing fields, keeps the others, adds a language colu
   assert.equal(value('Title', 'zh-cn'), '浏览器');
   assert.equal(value('Description', 'zh-cn'), l.description);
   assert.equal(value('DevStudio', 'zh-cn'), 'Someone');
-  assert.equal(value('DesktopScreenshot2', 'zh-cn'), 'store/screenshots/zh-CN/2-map.png');
+  assert.equal(value('DesktopScreenshot2', 'zh-cn'), 'partner-center/screenshots/zh-CN/2-map.png');
   assert.equal(value('DesktopScreenshot3', 'en-us'), '');
   assert.equal(value('DesktopScreenshotCaption1', 'en-us'), 'A site');
   assert.equal(value('Feature3', 'en-us'), '');
@@ -107,10 +107,10 @@ test('store listings: one per language of the package, within the limits, with t
   assert.deepEqual(Object.keys(listings).sort(), [...pkg.build.appx.languages].sort());
   for (const [lang, l] of Object.entries(listings)) {
     assert.deepEqual(checkListing(l), [], lang);
-    for (const s of l.screenshots) assert.ok(fs.existsSync(path.join(STORE, 'screenshots', lang, s.file)), `${lang}: ${s.file}`);
+    for (const s of l.screenshots) assert.ok(fs.existsSync(path.join(STORE, 'partner-center', 'screenshots', lang, s.file)), `${lang}: ${s.file}`);
   }
 });
 
-test('store/listings.csv is up to date with store/listing/ (npm run store-listings)', () => {
+test('store/partner-center/listings.csv is up to date with store/listing/ (npm run store-listings)', () => {
   assert.equal(fs.readFileSync(CSV_FILE, 'utf8'), generate());
 });

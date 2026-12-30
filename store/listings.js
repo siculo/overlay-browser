@@ -1,4 +1,4 @@
-// Generates store/listings.csv, the Store listings in the format of Partner
+// Generates store/partner-center/listings.csv, the Store listings in the format of Partner
 // Center's "Import listings", from the texts of store/listing/<lang>.md.
 //
 //   node store/listings.js     (npm run store-listings)
@@ -12,7 +12,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const LISTING_DIR = path.join(__dirname, 'listing');
-const CSV_FILE = path.join(__dirname, 'listings.csv');
+// The folder imported into Partner Center as it is (Import folder): the CSV
+// and the screenshots, nothing else.
+const UPLOAD_DIR = path.join(__dirname, 'partner-center');
+const CSV_FILE = path.join(UPLOAD_DIR, 'listings.csv');
 const BOM = '\uFEFF';
 const FIXED_COLUMNS = 4; // Field, ID, Type, default
 
@@ -156,9 +159,10 @@ function listingFields(lang, l, rowNames) {
   };
   list('Feature', l.features);
   list('SearchTerm', l.searchTerms);
-  // Paths start with the name of the folder uploaded with the CSV (store/):
+  // Paths start with the name of the folder imported (partner-center/):
   // Partner Center refuses them relative to the CSV.
-  list('DesktopScreenshot', l.screenshots.map((s) => `store/screenshots/${lang}/${s.file}`));
+  const root = path.basename(UPLOAD_DIR);
+  list('DesktopScreenshot', l.screenshots.map((s) => `${root}/screenshots/${lang}/${s.file}`));
   list('DesktopScreenshotCaption', l.screenshots.map((s) => s.caption));
   return fields;
 }
